@@ -708,7 +708,7 @@ export function extractTurns(frameProbs, options = {}) {
   const rawSlotById = new Map();
   const speakerMeta = activeSlots.map((slot, idx) => {
     const id = `speaker_${idx + 1}`;
-    const custom = typeof customNames[idx] === "string" ? customNames[idx].trim() : "";
+    const custom = typeof customNames[idx] === "string" ? customNames[idx].replace(/\s+/g, " ").trim() : "";
     const label = custom || `Speaker ${idx + 1}`;
     rawSlotById.set(id, slot.rawSlot);
     return {

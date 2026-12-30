@@ -364,6 +364,24 @@ async function withWindow(win, fn) {
   try { return await fn(); } finally { globalThis.window = saved; console.debug = debug; }
 }
 
+test("cancelling ui/initialize keeps the abort reason local", async () => {
+  const controller = new AbortController();
+  const sent = [];
+  const parent = { postMessage(message, origin) {
+    sent.push([message, origin]);
+    if (message.method === "ui/initialize") controller.abort("canary-note.txt");
+  } };
+  await withWindow(new EventTarget(), async () => {
+    const app = new LiteApp({ name: "Test", version: "1" });
+    await assert.rejects(app.connect(new PostMessageTransport(parent, parent), {
+      signal: controller.signal, timeout: 200,
+    }), /canary-note\.txt/);
+    assert.deepEqual(sent.slice(1), [[{
+      jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: sent[0][0].id },
+    }, "*"]]);
+  });
+});
+
 test("transport pins the host origin from its first message", async () => {
   const env = transportEnvironment();
   await withWindow(env.win, async () => {

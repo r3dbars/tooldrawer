@@ -17,6 +17,7 @@ process.on("message", async ({ cancel, tool, options }) => {
   const { signal } = controller;
   const { result, error, notes } = await collect(async () => {
     const run = await TOOLS[tool]();
+    signal.throwIfAborted();
     return run({ ...options, signal, onProgress: (progress) => {
       // A delayed callback must never be delivered to the next job.
       if (controller?.signal === signal && !signal.aborted) send({ progress });

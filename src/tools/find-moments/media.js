@@ -34,6 +34,7 @@ export function isAbortError(err, signal) {
 }
 
 export function createWorkerClient(signal, onProgress) {
+  signal?.throwIfAborted();
   const worker = videoWorker(resolveOrigin() + "/edit-video-runtime/moments-worker.js" + build);
   let nextId = 1;
   let closed = false;
@@ -45,7 +46,7 @@ export function createWorkerClient(signal, onProgress) {
   };
 
   worker.onmessage = ({ data }) => {
-    if (!data) return;
+    if (closed || !data) return;
     if (data.type === "progress") {
       onProgress?.(data);
       return;

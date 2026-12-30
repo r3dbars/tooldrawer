@@ -29,7 +29,8 @@ test("file brief binds both frozen cases, protects generated files and rolls bac
   const { repo, trialDir, id, intake, data, path, brief, manifest, skill } = reviewedTrial(t);
   // The label generator scans every source pin. Supply its complete input for byte-for-byte undo.
   for (const rel of ["scripts/edit-video-runtime.mjs", "scripts/qa/telemetry-coverage.mjs", "scripts/loop/contracts.mjs",
-    "scripts/loop/qa-run.mjs", "scripts/posthog-scope.mjs", "src", "packages/tooldrawer/test/install-skill.test.mjs", "packages/tooldrawer/test/mcp-stdio.test.mjs"])
+    "scripts/loop/qa-run.mjs", "scripts/posthog-scope.mjs", "src", "packages/tooldrawer/test/install-skill.test.mjs",
+    "packages/tooldrawer/test/mcp-stdio.test.mjs", "packages/tooldrawer/test/suite-video-probe.mjs"])
     cpSync(join(REPO, rel), join(repo, rel), { recursive: true });
   symlinkSync(join(REPO, "packages/tooldrawer/node_modules"), join(repo, "packages/tooldrawer/node_modules"), "dir");
   const run = (...args) => runNode(skill("scaffold"), args, { cwd: repo });

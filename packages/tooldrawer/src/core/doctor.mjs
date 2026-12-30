@@ -409,7 +409,7 @@ export async function runDoctor({
     note("models", "warn", `${t.tool}: ${t.corrupt} of ${t.files} model files failed an integrity check.`,
       cache.writable
         ? `Run \`tooldrawer cache prepare ${t.tool}\` to replace the damaged files.`
-        : "Set TOOLDRAWER_CACHE_DIR to a writable folder, then run that prepare command.");
+        : `Set TOOLDRAWER_CACHE_DIR to a writable folder. When online, run \`tooldrawer cache prepare ${t.tool}\`.`);
   }
 
   // Model host

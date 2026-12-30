@@ -25,17 +25,18 @@ const POLICY = {
   "x-content-type-options": "nosniff",
 };
 
-// Only an address that names what we serve now is kept for good: a worker by this
-// build, a library by the libraries' own version (src/tools/video-libraries.js). A
-// saved library then still opens without a connection. Any other address, such as one
-// from before a deploy, checks back each time.
+// A tab can outlive a deployment and may have no service worker to check the
+// response. Never serve another build's code at a pinned address. Benchmarks
+// and local commands also use plain addresses, which revalidate each time.
 export async function videoRuntime(url, request, build, libraries, read) {
   const type = videoRuntimeType(url.pathname);
-  const file = type && await read(request);
+  const versions = url.searchParams.getAll("v");
+  const current = /worker\.js$/.test(url.pathname) ? build : libraries;
+  const file = type && versions.every(v => v === current) && await read(request);
   if (!file || (!file.ok && file.status !== 304)) return new Response(null, { status: 404, headers: { ...POLICY, "cache-control": "no-store" } });
   const headers = new Headers(file.headers);
   for (const [name, value] of Object.entries(POLICY)) headers.set(name, value);
   headers.set("content-type", type);
-  headers.set("cache-control", url.searchParams.get("v") === (/worker\.js$/.test(url.pathname) ? build : libraries) ? "public, max-age=31536000, immutable" : "public, no-cache");
+  headers.set("cache-control", versions.length ? "public, max-age=31536000, immutable" : "public, no-cache");
   return new Response(request.method === "HEAD" ? null : file.body, { status: file.status, headers });
 }

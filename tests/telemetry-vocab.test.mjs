@@ -326,3 +326,17 @@ test("exception classification never coerces nested content or rereads status an
   }, { detail: true }), { err_name: "other", err_code: "http_503", status: 503, err_msg: "retry" });
   assert.deepEqual([reads, messages], [1, 1]);
 });
+
+test("local diagnostics remove IPv6 links, bare host suffixes and query values", () => {
+  for (const [input, expected] of [
+    ["https://[::1]:8443/private?token=secret", "<url>"],
+    ["example.com?token=secret", "<url>"],
+    ["example.test#secret", "<url>"],
+    ["GET /api/events?q=TokenCanary&x=42 failed", "GET <path><query> failed"],
+    ["?q=TokenCanary", "<query>"],
+    ["Ready?", "Ready?"],
+  ]) {
+    assert.equal(scrubMessage(input), expected);
+    assert.equal(scrubMessage(expected), expected);
+  }
+});

@@ -10,6 +10,7 @@ import { IDENTIFY_SPEAKERS_ASSETS } from "../../src/tools/identify-speakers/asse
 import { REMOVE_MUSIC_ASSETS } from "../../src/tools/remove-music/assets.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
+import { upscaleBackend } from "../../scripts/parity/photos.mjs";
 import { editedProblems, findMomentsProblems, identifySpeakersProblems, reframedProblems, removeMusicProblems } from "../../scripts/parity/media.mjs";
 import { reportFromList } from "../../scripts/parity/moments-list.mjs";
 import { encoderRecord, watchEncoder } from "../../scripts/parity/encoder.mjs";
@@ -262,21 +263,23 @@ const RUN = {
 };
 
 // Save the normal website result before forcing the CPU for a reproducible comparison.
-// Use the same hardware check as the GPU suites and confirm the engine from the completed job.
+// Background Remover still requires WebGPU on supported hardware.
 async function saveDefaultPhoto(page, tool, c, dir, events) {
   await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
   const s = await website(page, tool);
-  const gpu = await page.evaluate(async () => {
+  const gpu = tool === "cutout" && await page.evaluate(async () => {
     const adapter = await navigator.gpu?.requestAdapter();
     return !!adapter && !(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) && !/Linux|X11|CrOS/.test(navigator.userAgent);
   });
   const root = page.locator(`main[data-panel="${tool}"]`);
   const out = await RUN[tool].run({ ...s, root, surface: "web", input: join(DIR, "in", c.input.file) }, c);
-  const backend = gpu ? "webgpu" : "wasm";
-  await expect.poll(() => events.find(e => e.event === "run_finished")?.backend).toBe(backend);
+  const finished = () => tool === "upscale" ? upscaleBackend(events) : events.find(e => e.event === "run_finished")?.backend;
+  if (tool === "upscale") await expect.poll(finished).toBeDefined();
+  else await expect.poll(finished).toBe(gpu ? "webgpu" : "wasm");
+  const backend = finished();
   await writeFile(join(dir, "web-default.png"), out.bytes);
   await writeFile(join(dir, "web-default.meta.json"), JSON.stringify({ backend }));
-  if (!gpu) test.info().annotations.push({ type: "gap", description: "No hardware GPU for the website photo check" });
+  if (backend === "wasm") test.info().annotations.push({ type: "gap", description: "The website photo check ran on CPU only" });
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
 }
 
@@ -292,6 +295,7 @@ function register(pc, runTest = test, saveDefault = false) {
       await mkdir(dir, { recursive: true });
       const photo = surface === "web" && c.photo;
       if (photo) await saveDefaultPhoto(page, tool, c, dir, events);
+      const referenceStart = events.length;
       await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
       if (c.encoder) await page.addInitScript(watchEncoder);
       const { run, args, check } = RUN[tool];
@@ -303,7 +307,8 @@ function register(pc, runTest = test, saveDefault = false) {
       const ctx = { ...s, root, surface, input: c.input.file && join(DIR, "in", c.input.file) };
       const out = await run(ctx, c);
       expect(out.bytes.length, "saved a non-empty file").toBeGreaterThan(0);
-      if (photo) await expect.poll(() => events.filter(e => e.event === "run_finished")[1]?.backend).toBe("wasm");
+      if (photo) await expect.poll(() => tool === "upscale" ? upscaleBackend(events, referenceStart)
+        : events.slice(referenceStart).find(e => e.event === "run_finished")?.backend).toBe("wasm");
       const ext = extname(out.name).toLowerCase() || ".bin";
       await writeFile(join(dir, surface + ext), out.bytes);
       const encoder = c.encoder && await encoderRecord(page.frames());

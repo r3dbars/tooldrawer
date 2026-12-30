@@ -6,7 +6,7 @@ import { loadModel, showModelNote, refreshModelNote, stopModelDownloads, forgetO
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
 import { websiteArt } from "../website-art.js";
-import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
+import { opened, metric, outcome, canGiveFeedback, reportError, control } from "./metrics.js";
 import { reportHostError as hostFailed } from "./host-error.js";
 import { legacyCopy } from "./legacy-copy.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
@@ -402,8 +402,8 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
 // tied to the run that produced the result. Never blocks the tool.
 function offerFeedback(panel, id) {
   try {
-    if (!reporting(id)) return;
     panel.querySelector(":scope > .td-feedback")?.remove();
+    if (!canGiveFeedback(id)) return;
     const report = outcome("feedback", id);
     const box = document.createElement("div");
     box.className = "td-feedback";
@@ -423,6 +423,7 @@ function offerFeedback(panel, id) {
       b.title = name;
       b.addEventListener("click", () => {
         if (voted) return;
+        if (!canGiveFeedback(id)) { box.remove(); return; }
         voted = true;
         box.querySelectorAll("button").forEach((x) => x.remove());
         label.textContent = "Thanks";

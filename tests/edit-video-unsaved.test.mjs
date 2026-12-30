@@ -347,7 +347,7 @@ test("two readers of the same file both finish before it is deleted", async t =>
 });
 
 test("a refused save keeps edits guarded until a retry confirms the same video", async t => {
-  const { button, load, save, exports, leaving, cleared, pass, drawer } = await open(t);
+  const { button, load, save, exports, leaving, cleared, pass, drawer, container } = await open(t);
   const replies = [];
   setHostSave((blob, name) => {
     const { promise, resolve } = Promise.withResolvers();
@@ -362,6 +362,7 @@ test("a refused save keeps edits guarded until a retry confirms the same video",
   assert.equal(leaving(), true);
   replies[0].resolve(false);
   await settle();
+  assert.match(container.querySelector(".ev-note").textContent, /Check Downloads before trying again/);
   assert.equal(leaving(), true);
   assert.equal(button("Undo").disabled, false);
 

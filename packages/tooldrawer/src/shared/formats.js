@@ -43,6 +43,7 @@ export const cueSeconds = seconds => subtitleMilliseconds(seconds) / 1000;
 
 export function timestamp(seconds, sep = ".") {
   const ms = subtitleMilliseconds(seconds);
+  if (!Number.isSafeInteger(ms) || ms < 0) throw new RangeError("Invalid subtitle time.");
   const pair = (n) => String(Math.floor(n)).padStart(2, "0");
   return (
     pair(ms / 3600000) +

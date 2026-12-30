@@ -653,12 +653,13 @@ test("the detailed client still sends every schema field given an allowed value"
     data[key] = kind === "enum" ? eventSchema.options[key][0] : kind === "number" ? 1 : kind === "flag" ? true
       : key === "app_build" ? "0123456789ab" : randomUUID();
   }
-  p.m.metric("error", "model_fetch", { ...data, err_msg: CANARY.rpc });
+  // Error events have a narrower context allowlist. Exercise the generic shape filter here.
+  p.m.metric("page_viewed", "docs", { ...data, err_msg: CANARY.rpc });
   // The message of an error we threw ourselves, with a fixed code.
   p.m.reportError("model_cache", Object.assign(new Error(THROWN[0]), { code: "not_supported" }));
   p.flush();
   const events = s.page.flatMap(({ init }) => JSON.parse(init.body));
-  const sent = events.find((e) => e.event === "error" && e.action === "model_fetch");
+  const sent = events.find((e) => e.event === "page_viewed" && e.action === "docs");
   const dropped = Object.keys(data).filter((k) => !(k in sent) && !["debug", "missing_events"].includes(k));
   assert.deepEqual(dropped, [], "the shape rule keeps every field the collector accepts");
   assert.equal(sent.err_msg, undefined, "a caller's err_msg is never sent");

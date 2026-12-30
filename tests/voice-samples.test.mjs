@@ -129,7 +129,8 @@ test("a partial MP3 or damaged timing file refreshes only the bad cache entry", 
       return { getChannelData: () => new Float32Array(count).fill(.25) };
     }
   };
-  t.mock.method(globalThis, "fetch", async path => {
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(options.cache, "reload");
     requested.push(path);
     return path === mp3 ? new Response("full") : timings();
   });
@@ -157,7 +158,8 @@ test("valid-looking saved lengths that disagree with a fresh MP3 are checked onc
   globalThis.OfflineAudioContext = class {
     async decodeAudioData() { return { getChannelData: () => new Float32Array(5000).fill(.25) }; }
   };
-  t.mock.method(globalThis, "fetch", async path => {
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(options.cache, path === timing || saved ? "reload" : "default");
     requested.push(path);
     return path === mp3 ? new Response("audio") : manifest(server);
   });

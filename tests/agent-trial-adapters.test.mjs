@@ -232,7 +232,10 @@ test("claude build keeps its home, temp files and writes in the trial's own fold
   const home = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
   try {
     const own = join(home, "h"), work = join(home, "work"), cache = join(home, "cache");
-    const b = claude.build({ prompt: "hi", cwd: work, setup: "cli", home: own, env: { TOOLDRAWER_CACHE_DIR: cache }, token: "fake-token" });
+    const b = claude.build({ prompt: "hi", cwd: work, setup: "cli", home: own,
+      env: { TOOLDRAWER_CACHE_DIR: cache, ENABLE_CLAUDEAI_MCP_SERVERS: "true" }, token: "fake-token" });
+    assert.equal(b.env.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.deepEqual(JSON.parse(readFileSync(join(own, "mcp.json"), "utf8")), { mcpServers: {} });
     for (const k of ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"]) assert.ok(b.env[k].startsWith(own), k);
     if (process.platform === "darwin") {
       assert.deepEqual([b.cmd, b.args[2]], ["/usr/bin/sandbox-exec", "claude"]);

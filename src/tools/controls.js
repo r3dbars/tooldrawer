@@ -205,13 +205,27 @@ export function save(blob, name, key = saveKey) {
   };
   if (hostSave) return hostSave(blob, name, report, info).then(ok => showSave(ok, key));
   const start = performance.now();
+  const elapsed = () => Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
   report("requested", info);
   const a = el("a");
   a.download = name;
   try {
     a.href = URL.createObjectURL(blob);
     document.body.append(a);
-    a.click();
+    // Document capture can stop the click before it reaches the link.
+    // Read the same event after bubbling, when cancellation is final.
+    const view = document.defaultView;
+    let click;
+    const remember = event => { if (event.target === a) click = event; };
+    view?.addEventListener("click", remember, true);
+    try { a.click(); }
+    finally { view?.removeEventListener("click", remember, true); }
+    if (click?.defaultPrevented) {
+      a.remove();
+      URL.revokeObjectURL(a.href);
+      report("declined", { ms: elapsed() });
+      return false;
+    }
   } catch (err) {
     // A sandboxed frame can refuse the download outright.
     const framed = (() => { try { return self !== top; } catch { return false; } })();
@@ -230,7 +244,7 @@ export function save(blob, name, key = saveKey) {
       if (justSaved.get(key) === attempt) justSaved.delete(key);
     }, 2000);
   }
-  report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
+  report("browser_started", { ms: elapsed() });
   return showSave(true, key);
 }
 // A native chooser can return after host cancellation or a panel switch.

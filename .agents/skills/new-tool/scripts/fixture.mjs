@@ -18,7 +18,7 @@ const sources = [
   "tests/model-download.test.mjs", "packages/tooldrawer/bin", "packages/tooldrawer/src",
   "packages/tooldrawer/test/cli-workflows.test.mjs", "packages/tooldrawer/test/receipt.test.mjs",
   "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/test/install-skill.test.mjs",
-  "packages/tooldrawer/test/mcp-stdio.test.mjs",
+  "packages/tooldrawer/test/mcp-stdio.test.mjs", "packages/tooldrawer/test/suite-video-probe.mjs",
   "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE",
 ];
 

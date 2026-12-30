@@ -29,6 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { isMain, guardArgs, refuse } from "../args.mjs";
+import { NO_MCP, claudeEnv } from "../claude-env.mjs";
 import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
 import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
@@ -240,9 +241,9 @@ export function defaultDeps({ root = ROOT } = {}) {
       }
       const args = ["-p", "--model", model, "--output-format", "json", "--max-turns", String(maxTurns),
         "--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings", settings,
-        "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
+        "--setting-sources", "project", ...NO_MCP, "--no-session-persistence", "--disable-slash-commands",
         ...(maxBudgetUsd ? ["--max-budget-usd", String(maxBudgetUsd)] : [])];
-      const r = spawnLogged("claude", args, { cwd, timeout, log, input: prompt, env });
+      const r = spawnLogged("claude", args, { cwd, timeout, log, input: prompt, env: claudeEnv(env) });
       const out = agentResult(readFileSync(log, "utf8"));
       return { ...r, result: out, status: r.status === 0 && out && !out.is_error ? 0 : r.status || 1 };
     },

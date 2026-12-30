@@ -13,7 +13,8 @@ import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { canonicalJson, checkDefaultExport, compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
 import { buildInputs, PINNED_EXTERNAL_INPUTS, resolvePinnedExternalInput } from "../scripts/parity/inputs.mjs";
-import { checkDefault, checkPhotoPair, fingerprint, photosPass } from "../scripts/parity/photos.mjs";
+import { checkDefault, checkPhotoPair, fingerprint, photosPass, upscaleBackend } from "../scripts/parity/photos.mjs";
+import { stereoCleanup } from "../scripts/parity/stereo.mjs";
 import upscaleReference from "../scripts/parity/upscale-reference.json" with { type: "json" };
 import { recordEnv, sameEncoderInput, watchEncoder } from "../scripts/parity/encoder.mjs";
 import { CLOCK, cropOf, editSpans, findMomentsProblems, framingProblems, identifySpeakersProblems, reframeReportProblems, removeMusicProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
@@ -30,8 +31,9 @@ const tmp = () => mkdtempSync(join(tmpdir(), "parity-"));
 test("every tool on two or more surfaces has a parity case that compares each surface or says why not", () => {
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
   assert.deepEqual(parityGaps(matrix.filter(r => SECOND_CASES[r.tool]), SECOND_CASES), []);
+  assert.deepEqual(parityGaps(matrix.filter(r => r.tool === "clean-audio"), VARIANTS.stereo), []);
   assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.leftOut).map(c => c.id + " without " + Object.keys(c.leftOut)),
-    ["edit-video+second without cli,local-mcp"]);
+    ["edit-video+second without cli,local-mcp", "clean-audio+stereo without cli,local-mcp"]);
   assert.equal(multiSurface(matrix).length, 11, "the matrix reads the whole catalog");
 });
 
@@ -134,6 +136,40 @@ test("compare: identical audio matches, a changed sample does not, a missing sur
   assert.equal(get(null, "pairs_mismatched")[0].verdict, "fail");
   assert.ok(records.some(r => r.metric === "web:panel.match" && r.value === null && r.verdict === "fail"), "a missing surface is fail, never skip");
   assert.ok(records.every(r => GATES.find(g => g.id === "parity").checks.some(p => p.endsWith("*") ? r.check.startsWith(p.slice(0, -1)) : r.check === p)));
+});
+
+test("stereo cleanup runs only on the website and panel and keeps distinct scores", async () => {
+  const { cases } = await plan({ tools: ["clean-audio"] });
+  assert.deepEqual(cases.map(c => c.id), ["clean-audio", "clean-audio+second", "clean-audio+stereo"]);
+  assert.deepEqual(cases[2].surfaces, ["web", "panel"]);
+  assert.equal((await plan({ variants: ["stereo"], surfaces: ["cli", "local-mcp"] })).cases.length, 0);
+  const saves = results({ "web.wav": tone(100, 48000), "panel.wav": tone(100, 48000) });
+  const reports = await Promise.all(cases.map(c => compareCase({ ...c, surfaces: ["web", "panel"] }, saves)));
+  const scores = parityScores({ cases: reports }, { git });
+  for (const prefix of ["", "second.", "stereo."]) {
+    const match = scores.filter(s => s.metric === prefix + "web:panel.match");
+    assert.equal(match.length, 1);
+    assert.equal(match[0].value, prefix === "stereo." ? 0 : 1);
+  }
+});
+
+test("stereo cleanup rejects matching mono, swapped, duplicated, silent and shortened saves", async () => {
+  const c = { tool: "clean-audio", variant: "stereo", id: "clean-audio+stereo", surfaces: ["web", "panel"] };
+  const match = async (web, panel = web) => (await compareCase(c, results({ "web.wav": web, "panel.wav": panel }))).pairs[0].match;
+  assert.equal(await match(tone(312000, 48000)), 0);
+  const wav = stereoCleanup(Float32Array.from({ length: 48000 * 3 }, (_, i) => Math.sin(i / 7) * 0.3));
+  assert.equal(await match(wav), 1);
+  const swapped = Buffer.from(wav), duplicated = Buffer.from(wav), silent = Buffer.from(wav);
+  for (let i = 44; i < wav.length; i += 4) {
+    swapped.writeInt16LE(wav.readInt16LE(i + 2), i);
+    swapped.writeInt16LE(wav.readInt16LE(i), i + 2);
+    duplicated.writeInt16LE(wav.readInt16LE(i), i + 2);
+    silent.writeInt16LE(0, i + 2);
+  }
+  for (const bad of [swapped, duplicated, silent, wav.subarray(0, -4)]) assert.equal(await match(bad), 0);
+  const changed = Buffer.from(wav);
+  changed[48] ^= 1;
+  assert.equal(await match(wav, changed), 0);
 });
 
 test("the mono recording has its own sound limit, and no other limit moved", async () => {
@@ -266,6 +302,19 @@ test("matching blank saves cannot replace shipped results, even when checking ju
   assert.equal(photosPass(single), false);
   const scores = parityScores({ cases: [single] }, { git });
   assert.equal(scores.find(s => s.metric === "photo_outputs").verdict, "fail");
+});
+
+test("only a completed upscaler save supplies the backend for that comparison", () => {
+  const success = { event: "run_finished", tool: "upscale", action: "step_complete", backend: "webgpu" };
+  const events = [{ ...success, action: "failed" }, { ...success, tool: "cutout" }, { ...success, event: "model_load" }];
+  assert.equal(upscaleBackend(events), undefined);
+  assert.equal(upscaleBackend([{ ...success, backend: "unknown" }]), undefined);
+  assert.equal(upscaleBackend([success]), "webgpu");
+  events.push({ ...success, backend: "wasm" });
+  assert.equal(upscaleBackend(events), "wasm");
+  assert.equal(upscaleBackend(events, events.length), undefined);
+  events.push({ ...success, backend: "wasm" });
+  assert.equal(upscaleBackend(events, events.length - 1), "wasm");
 });
 
 test("default website checks catch changed alpha, color, size, missing backend and excessive GPU differences", () => {

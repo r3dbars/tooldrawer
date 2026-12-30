@@ -759,7 +759,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
         const ok = await saving;
         if (stale()) return;
         if (ok) saved = out.version;
-        say(ok ? `${name} is ${formatClipTime(out.length ?? length)} long.${frozenText(out.frozen)}` : "Not saved yet. Press Save video to try again.");
+        say(ok ? `${name} is ${formatClipTime(out.length ?? length)} long.${frozenText(out.frozen)}` : "Save unconfirmed. Check Downloads before trying again.");
       } catch {
         // save() has already reported why.
         if (!stale()) say("The download was blocked. Press Save video to try again.");
