@@ -11,7 +11,7 @@ import { openStillRgba, readImageHeader } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
 import { fastRoutes, openFast } from "../core/upscale-fast.mjs";
-import { realUpscale, tilePlan, UPSCALE_SCALE } from "../shared/real-upscale.js";
+import { keepColor, realUpscale, tilePlan, UPSCALE_SCALE } from "../shared/real-upscale.js";
 
 const MAX_PIXELS = 600000;
 
@@ -128,12 +128,16 @@ export async function upscale({
   });
   const w = source.width * UPSCALE_SCALE, h = source.height * UPSCALE_SCALE;
   if (width === undefined) width = w;
-  if (!Number.isInteger(width) || width < 1 || width > w) throw inputError(`Width must be an integer from 1 to ${w}.`);
+  if (Number.isInteger(width) && width > w) {
+    throw inputError(`This picture is ${source.width} px wide, so ${w} px is the widest it can go.`,
+      `Use a width of ${w} or less, or leave it out for the full ${UPSCALE_SCALE}×.`);
+  }
+  if (!Number.isInteger(width) || width < 1) throw inputError(`Width must be an integer from 1 to ${w}.`);
   const height = Math.max(1, Math.round(width * h / w));
   const [key, file] = PREPARE_TARGETS.upscale;
   const asset = await fetchAsset(key, file, { offline, onProgress, signal });
   signal?.throwIfAborted();
-  const rgb = await enlargeDetail(source, asset.bytes, { signal, onProgress });
+  const rgb = keepColor(source, await enlargeDetail(source, asset.bytes, { signal, onProgress }));
   signal?.throwIfAborted();
   const base = await enlargeBase(source);
   const rgba = new Uint8ClampedArray(base.buffer, base.byteOffset, base.byteLength);

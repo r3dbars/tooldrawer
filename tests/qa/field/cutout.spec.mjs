@@ -35,7 +35,8 @@ test("@cutout recovers from a corrupt paste and keeps preview changes out of the
 
   expect(await paste("broken.png")).toBe(true);
   await expect(studio.getByRole("status")).toContainText("Could not open ");
-  await expect(button("Choose another")).toBeEnabled();
+  await expect(button("Choose another")).toBeHidden();
+  await expect(button("Choose a photo")).toBeEnabled();
   await expect(button("Save transparent PNG")).toBeHidden();
 
   expect(await paste("cabinet.png")).toBe(true);

@@ -61,7 +61,6 @@ async function send() {
       listening = true;
       // A new version has its own copy of the pages. Tell it about this one too.
       workers.addEventListener("controllerchange", later);
-      window.addEventListener("online", later);
     }
     // A first registration can be waiting for /sw.js when another tab clears
     // the models. Let the installer verify the request after the script arrives.
@@ -82,6 +81,9 @@ async function send() {
 // Call before a tool opens, so no worker's report is missed.
 export function watchCode() {
   if (window.self !== window.top || !globalThis.isSecureContext || !navigator.serviceWorker) return;
+  // A tab opened offline can miss its first save. The same model on reconnect
+  // will not schedule another one through keepOffline.
+  window.addEventListener("online", later);
   try {
     channel = new BroadcastChannel(CODE_CHANNEL);
     channel.onmessage = event => event.data?.forget ? reset() : add(event.data);

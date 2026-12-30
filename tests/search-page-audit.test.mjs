@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { directoryIds } from "../src/edition.js";
 import { guides, guideFacts } from "../src/guides.js";
-import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
+import { SEARCH_PAGES, inToolAbove, plainText } from "../src/search-pages.js";
 import { SEARCH_PATHS } from "../src/search-paths.js";
 import { imageGenerator } from "../src/tools/image-generator-meta.js";
 import { websiteApps } from "../src/website.js";
@@ -104,7 +104,7 @@ function checkCopy({ path, id, task }, doc, seen) {
   assert.ok(terms(answer).length >= 6, path + " has a thin answer");
   const steps = task ? task.sections.flatMap(section => section.steps ?? []) : guide.steps;
   const commands = task?.sections.flatMap(section => section.code ? [compact(section.code)] : []) ?? [];
-  assert.deepEqual(doc.steps, steps.map(step => compact(plainText(step))), path + " steps");
+  assert.deepEqual(doc.steps, steps.map(step => compact(plainText(inToolAbove(step)))), path + " steps");
   assert.deepEqual(doc.commands, commands, path + " commands");
   assert.ok(doc.steps.length >= 2 || commands.some(command => /\b(npx|grep|ffmpeg)\b/.test(command)), path + " needs instructions");
   if (task) {

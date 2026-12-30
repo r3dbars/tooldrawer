@@ -58,12 +58,11 @@ const styles = `
 .flux-activity::before, .flux-activity::after {
   content:""; position:absolute; inset:0;
   background:${dither(.14)} center / 24px 24px;
-  mask-image:linear-gradient(90deg,transparent,#000 35% 65%,transparent);
   opacity:.32;
 }
 .flux-activity::after {
   background-image:${dither(.33)};
-  mask-image:linear-gradient(105deg,transparent 38%,black 50%,transparent 62%);
+  clip-path:polygon(40% 0,64% 0,60% 100%,36% 100%);
   opacity:0;
 }
 .flux-activity > span {
@@ -81,17 +80,15 @@ const styles = `
 @media (prefers-reduced-motion:no-preference) {
   .flux-activity:not([data-quiet="true"]):not([data-rest]) > span { transition:opacity .42s steps(8) }
   .flux-activity:not([hidden]):not([data-quiet="true"]):not([data-rest])::after {
-    animation:flux-drift ${passMs}ms steps(112) infinite, flux-glow ${passMs}ms steps(12) infinite;
+    opacity:.5; animation:flux-drift ${passMs}ms steps(248) infinite;
   }
 }
 /* Whole 3px cells, so the moving dots stay on the grid of the still ones. */
 @keyframes flux-drift {
-  0% { transform:translateX(-168px) }
-  100% { transform:translateX(168px) }
+  0% { transform:translateX(-372px) }
+  100% { transform:translateX(372px) }
 }
-@keyframes flux-glow {
-  35%,65% { opacity:.65 }
-}`;
+`;
 
 export function fluxActivity() {
   const element = el("div", "flux-activity");

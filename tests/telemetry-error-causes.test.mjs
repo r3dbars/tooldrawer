@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { validEvent } from "../src/worker/event-schema.js";
 import { BACKENDS, ERROR_CODES, ERROR_SITES, ERROR_SITE_CODES, classifyError, errorFields, mediaErrorCode } from "../src/telemetry/vocab.js";
+import { newQaRun } from "../src/telemetry/qa-run.js";
 import { BASIC_DATA } from "../src/telemetry/basic.js";
 
 // A media element's error: the browser's MediaError has only a number and an
@@ -23,7 +24,7 @@ const storage = () => {
 };
 // A fake website page around a fresh copy of the real metrics module. Basic by
 // default (the level most production reports come from); detailed on request.
-async function page(t, { detailed = false, clock } = {}) {
+async function page(t, { detailed = false, clock, search = "" } = {}) {
   const posts = [];
   const local = storage();
   if (detailed) local.setItem("td-metrics-v1", "on");
@@ -34,7 +35,7 @@ async function page(t, { detailed = false, clock } = {}) {
     innerWidth: 420,
     localStorage: local,
     sessionStorage: storage(),
-    location: { search: "", origin: "https://tooldrawer.app", protocol: "https:" },
+    location: { search, origin: "https://tooldrawer.app", protocol: "https:" },
     navigator: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       hardwareConcurrency: 8, maxTouchPoints: 0, onLine: true },
     fetch: async (url, init) => {
@@ -252,4 +253,24 @@ test("every storage, network and media-element report passes a listed err_site",
   assert.deepEqual(missing, [], "add a fixed err_site from ERROR_SITES to each report");
   for (const site of used) assert.ok(ERROR_SITES.includes(site), `${site} is not in ERROR_SITES`);
   assert.deepEqual(ERROR_SITES.filter(s => !used.has(s)), [], "every listed site is used");
+});
+
+for (const detailed of [false, true]) test("browser envelopes reject coercible labels at " + (detailed ? "detailed" : "basic"), async t => {
+  const run = newQaRun();
+  const { m, events } = await page(t, { detailed, search: "?td_probe=audit&td_qa_run=" + run });
+  const label = value => ({ toString: () => value, content: [{ text: "private.example" }] });
+  let entries = 0;
+  m.metric("page_viewed", "home", { get ref_cat() { return ++entries === 1 ? "direct" : label("direct"); } });
+  m.metric(label("page_viewed"), "home");
+  m.metric("page_viewed", label("home"));
+  m.opened(label("voice"), "route");
+  m.opened("voice", "route");
+  const sent = events();
+  assert.doesNotMatch(JSON.stringify(sent), /private\.example/);
+  assert.ok(sent.some(e => e.event === "tool_opened" && e.tool === "voice"));
+  for (const e of sent) {
+    assert.equal(e.probe, "audit");
+    assert.equal(e.qa_run, run);
+    for (const key of ["event", "action", "tool"]) assert.equal(typeof e[key], "string");
+  }
 });

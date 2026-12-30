@@ -8,10 +8,6 @@
   margin: 0;
 }
 
-[data-panel="remove-music"] .studio .td-keys button[data-key] {
-  font-size: clamp(12.5px, 3.8vw, 15px);
-}
-
 [data-panel="remove-music"] .studio .td-keys .cap {
   padding-inline: 8px;
   white-space: nowrap;
@@ -40,7 +36,7 @@
   padding: 8px 6px;
   border: 1px solid transparent;
   border-radius: 10px;
-  font: 560 clamp(12.5px, 3.6vw, 14.5px)/1.2 var(--sans);
+  font: 560 14px/1.2 var(--sans);
   background: transparent;
   color: var(--mute);
   box-shadow: none;
@@ -82,20 +78,6 @@
 [data-panel="remove-music"] .studio .timecode {
   font: 500 13px var(--sans);
   font-variant-numeric: tabular-nums;
-}
-
-/* Calm low-voice note inside the playback card, like Clean Up Audio's. */
-.studio .playback > .rm-notice {
-  margin: 0;
-  padding: 0 0 4px;
-  font: 400 14px/1.45 var(--sans);
-  color: var(--mute);
-  text-align: center;
-  text-wrap: balance;
-}
-
-.studio .playback > .rm-notice:empty {
-  display: none;
 }
 
 /* More options: open the voice track in another tool */
@@ -144,18 +126,10 @@
   }
 }
 
-.rm-stats {
-  margin: 0;
-  font: 480 13px/1.4 var(--sans);
-  color: var(--mute);
-  text-align: center;
-}
-
 /* Narrow viewports (320px) and compact MCP chat panels */
 @media (max-width: 360px) {
   .studio .rm-tabs button {
     padding-inline: 3px;
-    font-size: 12px;
   }
 
   [data-panel="remove-music"] .studio .playback {

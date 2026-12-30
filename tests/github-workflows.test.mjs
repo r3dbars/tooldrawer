@@ -41,13 +41,13 @@ test("the npm workflow accepts version 0.12.0 and nothing else", async () => {
   assert.doesNotMatch(await read("workflows/publish-mcp.yml"), /'r3dbars\/tooldrawer'/);
 });
 
-const REVIEWED = "sha512-KaX11q/uvUK/DVmoUVwrDJLUCjthD/i3hT5hEPyOwLAhKmbd3rJfvTLWIMuuPZQgzm2OP5vqJASex2DhHgC93g=="; // the tooldrawer 0.12.0 archive
+const REVIEWED = "sha512-yPFQUtk4JiTuKi3M+m7SItTl+XMl+bftsrd8i1MPHGOZxLfy2x3ghsGUv4WdtJ4LUw++tEUpSICDb+7snrttUw=="; // the tooldrawer 0.12.0 archive
 const stepScript = (yml, name) => yml.split(`\n      - name: ${name}\n`)[1].match(/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m)[1].replace(/^ {10}/gm, "");
 
 test("the npm workflow refuses any tag or integrity but the reviewed pair before doing anything else", async () => {
   const yml = await read("workflows/publish-npm.yml");
   assert.equal(yml.match(/^  APPROVED_INTEGRITY: (.+)$/m)[1], REVIEWED);
-  assert.equal(yml.split("sha512-KaX11q").length, 2, "pinned in one place");
+  assert.equal(yml.split("sha512-yPFQUt").length, 2, "pinned in one place");
   assert.equal(yml.match(/^ {8}options: (.+)$/m)[1], "[latest]");
   const script = stepScript(yml, "Check the requested release");
   const guards = script.slice(0, script.indexOf("gh api"));

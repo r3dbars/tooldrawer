@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { isOfflineCode } from "../src/tools/offline-code.js";
-import { readRuntime, runtimeHandler } from "../scripts/qa/runtime-replay.mjs";
+import { pinnedRuntime, readRuntime, runtimeHandler } from "../scripts/qa/runtime-replay.mjs";
 import pins from "../scripts/qa/runtime-pins.json" with { type: "json" };
 
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -74,6 +74,22 @@ test("a missing, short, or same-size corrupt file cannot enter the snapshot", t 
   assert.equal(body.toString(), "good");
   assert.throws(() => readRuntime(dir, pin), /digest/);
   assert.throws(() => readRuntime(dir, { ...pin, path: "/npm/example@1" }), /Stale/);
+});
+
+test("a photo test gets the exact version it asks for, or an error that names it", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "runtime pins "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const saved = join(dir, "saved"), asked = [];
+  const answer = body => async url => { asked.push(url); return new Response(body); };
+  const other = path.replace(/@[^/]+\/dist/, "@9.9.9/dist");
+  assert.notEqual(other, path);
+  await assert.rejects(pinnedRuntime(other, { folder: "", saved, get: answer("x") }), { message: "Unpinned runtime " + other });
+  assert.deepEqual(asked, [], "an unknown version is never requested");
+  await assert.rejects(pinnedRuntime(path, { folder: "", saved, get: answer("another build") }), { message: "Wrong runtime digest " + path });
+  assert.deepEqual(asked, ["https://" + primary + path]);
+  assert.equal(existsSync(saved), false, "a wrong file is never kept");
+  await assert.rejects(pinnedRuntime(path, { folder: dir, saved, get: answer("x") }), { code: "ENOENT" });
+  assert.equal(asked.length, 1, "a set cache folder never downloads");
 });
 
 test("only exact GETs serve verified bytes and preflights never count as delivery", () => {

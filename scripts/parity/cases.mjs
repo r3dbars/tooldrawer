@@ -59,7 +59,7 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  // Match the website at full detail in chat and both package surfaces.
+  // Match the website and chat at full detail in both package surfaces.
   upscale: {
     ...image("upscale", "upscale.png"),
     cli: ({ input, out }) => ["upscale", input, "--detail", "100", "-o", out],
@@ -112,13 +112,13 @@ export const PARITY_CASES = named("first", {
 
 const BY_NUMBER = "Cuts chosen words by number. This case clicks them in the transcript.";
 
-// What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of
+// What people bring: a script of several sentences in another voice, and a 44.1 kHz MP3 of
 // over a minute, which every surface has to decode, resample and split into parts. For video, a
 // sentence chosen by hand.
 export const SECOND_CASES = named("second", {
   voice: speak(VOICE_SCRIPT, "bm_george"),
   transcribe: transcribe("recording.mp3"),
-  "clean-audio": cleanAudio("recording.mp3"),
+  "clean-audio": cleanAudio("recording-mono.mp3"),
   // Everything a person can do: delete a sentence in the transcript, remove the ums, then shorten
   // the pause.
   "edit-video": {

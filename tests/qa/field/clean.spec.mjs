@@ -1,4 +1,4 @@
-import { previewDigest } from "../clean-preview.mjs";
+import { originalWav, previewDigest } from "../clean-preview.mjs";
 import { test, expect, download, wav } from "../fixture.mjs";
 
 test("@clean-audio @transcribe keep the seek position across comparisons and transcribe the cleaned story", async ({ page }) => {
@@ -51,7 +51,7 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
   for (const version of ["clean", "original"]) {
     if (version === "original") await button("Original").click();
     await settled();
-    const bytes = await download(page, button("Save " + version + " WAV"), /\.wav$/);
+    const bytes = version === "clean" ? await download(page, button("Save clean WAV"), /\.wav$/) : await originalWav(audio);
     expect(wav(bytes)).toBeCloseTo(duration, 2);
     const digest = await previewDigest(audio, version);
     expect([...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.subarray(44)))]).toEqual(digest);
@@ -60,7 +60,6 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
   expect(exported[0]).not.toEqual(exported[1]);
   await button("Cleaned").click();
 
-  await studio.getByText("More options", { exact: true }).click();
   await button("Transcribe").click();
   const output = page.locator("#tx-output");
   await expect(output).toContainText(/red kite/i, { timeout: 120_000 });
@@ -69,7 +68,7 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
   expect(txt.toString().trim()).toBe(await output.innerText());
 });
 
-test("@clean-audio 5.1 center-only speech survives decoding, cleanup and original export", async ({ page }) => {
+test("@clean-audio 5.1 center-only speech survives decoding and cleanup", async ({ page }) => {
   await page.goto("/clean-audio");
   const source = await page.evaluate(async () => {
     const bytes = await (await fetch("/examples/story.mp4")).arrayBuffer();
@@ -95,7 +94,8 @@ test("@clean-audio 5.1 center-only speech survives decoding, cleanup and origina
   await expect(button("Save clean WAV")).toBeEnabled({ timeout: 60000 });
   const clean = wav(await download(page, button("Save clean WAV"), /clean\.wav$/));
   await button("Original").click();
-  const original = wav(await download(page, button("Save original WAV"), /original\.wav$/));
+  await expect(button("Original")).toHaveAttribute("aria-pressed", "true");
+  const original = wav(await originalWav(studio.locator("audio")));
   expect(original).toBeCloseTo(source.length / 24000, 2);
   expect(clean).toBeCloseTo(original, 2);
 });

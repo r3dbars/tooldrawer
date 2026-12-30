@@ -3,13 +3,23 @@
 // waits for the one it shows.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { setHostSave } from "../src/tools/controls.js";
 import { executionBlocked } from "../src/tools/inference.js";
 import { upscale } from "../src/tools/photos.js";
 import { drawerRecovery } from "../src/tools/studio-recovery.js";
 import { wasReported } from "../src/telemetry/reported.js";
 
+// The before and after view is its own download. A test can make it fail.
+let viewLost = false;
+registerHooks({ resolve(specifier, context, next) {
+  if (viewLost && specifier.endsWith("/image-compare.js")) throw new Error("Failed to fetch dynamically imported module");
+  return next(specifier, context);
+} });
+
 const W = 8, H = 6;
+// How solid one column of the photo is. 255 leaves nothing see-through.
+let solid = 90;
 class El {
   dispatchEvent() {}
   constructor(tag) {
@@ -31,7 +41,7 @@ class El {
   contains(node) { return this.children.includes(node); }
   getContext() {
     // A photo with a see-through column.
-    const filled = (w, h) => Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => i % 4 < 3 ? (i * 7) % 256 : (i >> 2) % w === 3 ? 90 : 255);
+    const filled = (w, h) => Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => i % 4 < 3 ? (i * 7) % 256 : (i >> 2) % w === 3 ? solid : 255);
     return {
       drawImage: source => {
         if (source.pixels) this.pixels = source.pixels.slice();
@@ -45,7 +55,7 @@ class El {
       putImageData: (image) => { this.pixels = image.data.slice(); this.puts = (this.puts || 0) + 1; },
     };
   }
-  toBlob(done) { done(new Blob([this.pixels ?? new Uint8Array([1, 2, 3])], { type: "image/png" })); }
+  toBlob(done, type) { done(new Blob([this.pixels ?? new Uint8Array([1, 2, 3])], { type })); }
 }
 
 function inputs(nodes) {
@@ -54,7 +64,7 @@ function inputs(nodes) {
     : []));
 }
 
-async function mount(t, { site, result }) {
+async function mount(t, { site, result, photo = { size: 500, name: "kite.png" } }) {
   const kept = Object.fromEntries(["document", "createImageBitmap", "Worker", "__SITE_BUILD__"].map((k) => [k, globalThis[k]]));
   const clock = performance.now, urls = [URL.createObjectURL, URL.revokeObjectURL];
   t.after(() => {
@@ -70,10 +80,11 @@ async function mount(t, { site, result }) {
   URL.createObjectURL = () => "blob:mock";
   URL.revokeObjectURL = () => {};
   const steps = [];
-  let file;
+  let file, type;
   setHostSave(async (blob, name) => {
     steps.push("save");
     file = [name, new Uint8ClampedArray(await blob.arrayBuffer())];
+    type = blob.type;
     return true;
   });
   globalThis.Worker = class {
@@ -87,8 +98,8 @@ async function mount(t, { site, result }) {
   const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal, status() {}, measure() {},
     exportReady() { steps.push("ready"); },
     show(...nodes) { shown = nodes; }, run: (work) => work(ctx), cleanup(fn) { cleanup = fn; } };
-  await upscale(ctx, { size: 500, name: "kite.png" });
-  return { shown, file: () => file, steps, fields: inputs(shown), cleanup };
+  await upscale(ctx, photo);
+  return { shown, file: () => file, type: () => type, steps, fields: inputs(shown), cleanup };
 }
 
 const rgb = Uint8ClampedArray.from({ length: W * H * 48 }, (_, i) => (i * 13) % 256);
@@ -105,7 +116,8 @@ function blendExpected(base, amount) {
 
 test("the website upscaler has Export width and no Detail slider, and Save writes the enhanced PNG", async (t) => {
   const { shown, file, steps, fields } = await mount(t, { site: true, result: rgb });
-  const [comparison, note, dimensions, saves] = shown;
+  const [comparison, note, saves] = shown;
+  const dimensions = comparison.tools.children.at(-1);
   const photo = comparison.children[0].children[1].children[0];
   const widthField = dimensions.children[0], heightLabel = dimensions.children[1], save = saves.children[0];
   const { data: base } = photo.getContext().getImageData(0, 0, W * 4, H * 4);
@@ -139,14 +151,22 @@ test("the website upscaler has Export width and no Detail slider, and Save write
   assert.equal(save.disabled, false);
   assert.equal(heightLabel.textContent, "× 12 px");
   await save.onclick();
-  assert.equal(file()[0], "kite-upscaled.png");
+  assert.equal(file()[0], "kite-upscaled-16.png", "a smaller size has its width in the name");
   assert.deepEqual(steps, ["ready", "save", "ready", "save"]);
   widthField.listeners.change();
+
+  for (const broken of ["5000", "", "0"]) {
+    widthField.value = broken;
+    widthField.oninput();
+    assert.equal(save.disabled, true, "nothing changes while someone types");
+    widthField.listeners.change();
+    assert.deepEqual([Number(widthField.value), save.disabled, heightLabel.textContent], [W * 4, false, "× " + (H * 4) + " px"], broken);
+  }
 });
 
 test("a blocked PNG download keeps the enlargement ready to save again", async t => {
   const { shown, steps } = await mount(t, { site: true, result: rgb });
-  const save = shown[3].children[0], blocked = new DOMException("Blocked by the browser", "SecurityError");
+  const save = shown[2].children[0], blocked = new DOMException("Blocked by the browser", "SecurityError");
   let attempts = 0, bytes;
   setHostSave(async blob => {
     if (!attempts++) throw blocked;
@@ -156,7 +176,7 @@ test("a blocked PNG download keeps the enlargement ready to save again", async t
   await assert.rejects(save.onclick(), err => {
     assert.equal(executionBlocked(err), false);
     assert.equal(wasReported(err), true);
-    assert.equal(drawerRecovery(err, { id: "upscale", source: "step" }).message, "Could not save this PNG. Try again.");
+    assert.equal(drawerRecovery(err, { id: "upscale", source: "step" }).message, "Could not save this photo. Try again.");
     return true;
   });
   assert.equal(save.disabled, false);
@@ -168,7 +188,7 @@ test("a blocked PNG download keeps the enlargement ready to save again", async t
 
 test("a website PNG survives a restart, and a late restore cannot redraw a closed preview", async t => {
   const { shown, file, cleanup } = await mount(t, { site: true, result: rgb });
-  const photo = shown[0].children[0].children[1].children[0], save = shown[3].children[0];
+  const photo = shown[0].children[0].children[1].children[0], save = shown[2].children[0];
   const expected = photo.pixels.slice();
   await new Promise(setImmediate);
   photo.listeners.contextlost?.();
@@ -195,10 +215,10 @@ test("a failed automatic PNG encode can be retried, but a cleared canvas never r
   let attempts = 0;
   t.mock.method(El.prototype, "toBlob", function (done) {
     if (!attempts++) return done(null);
-    encode.call(this, done);
+    encode.call(this, done, "image/png");
   });
   const { shown, file } = await mount(t, { site: true, result: rgb });
-  const photo = shown[0].children[0].children[1].children[0], save = shown[3].children[0];
+  const photo = shown[0].children[0].children[1].children[0], save = shown[2].children[0];
   await new Promise(setImmediate);
   await save.onclick();
   const expected = photo.pixels.slice();
@@ -217,7 +237,7 @@ test("losing the preview after a failed snapshot cannot produce an empty downloa
   await new Promise(setImmediate);
   photo.listeners.contextlost();
   photo.pixels.fill(0);
-  await assert.rejects(shown[3].children[0].onclick(), /no longer available/);
+  await assert.rejects(shown[2].children[0].onclick(), /no longer available/);
   assert.equal(file(), undefined);
   assert.deepEqual(steps, []);
 });
@@ -283,8 +303,8 @@ test("the chat Detail slider skips passed positions and Save waits for the one i
 
   assert.deepEqual(fields.map((n) => n.type), ["range", "number"]);
   assert.match(note.textContent, /Check fine edges and lettering at full size\. Lower Detail if letters change/);
-  assert.equal(Number(slider.value), 50);
-  assert.deepEqual(photo.pixels, expected(0.5), "opens at the chat default");
+  assert.equal(Number(slider.value), 100);
+  assert.deepEqual(photo.pixels, expected(1), "opens at full strength, like the website");
 
   const puts = photo.puts;
   for (const value of ["80", "55", "20", "35"]) {
@@ -297,4 +317,81 @@ test("the chat Detail slider skips passed positions and Save waits for the one i
   assert.deepEqual(steps, ["ready", "save"], "the host confirms the save after the export step has finished");
   assert.deepEqual(photo.pixels, expected(0.35));
   assert.equal(photo.puts, puts + 2, "one pass in progress and one for the last position");
+});
+
+test("in chat, Save stays on while the original shows and still writes the enhanced photo", async (t) => {
+  const { shown, file, fields } = await mount(t, { site: false, result: rgb });
+  const [toggle, viewport, , , , saves] = shown;
+  const photo = viewport.children[0], save = saves.children[1], [slider, widthField] = fields;
+  const enhanced = photo.pixels.slice();
+  toggle.children[0].onclick();
+  assert.notDeepEqual(photo.pixels, enhanced, "the original is on screen");
+  assert.deepEqual([save.disabled, widthField.disabled, slider.disabled], [false, false, true]);
+  await save.onclick();
+  assert.deepEqual(file(), ["kite-upscaled.png", enhanced]);
+  widthField.value = "16";
+  widthField.oninput();
+  await save.onclick();
+  assert.equal(file()[0], "kite-upscaled-16.png");
+  toggle.children[1].onclick();
+  assert.deepEqual(photo.pixels, enhanced);
+  assert.equal(slider.disabled, false);
+});
+
+test("a JPG or HEIC saves as a JPG, and anything else or see-through as a PNG", async t => {
+  const jpg = [0xff, 0xd8, 0xff], png = [0x89, 0x50, 0x4e, 0x47], heic = [0, 0, 0, 24, ...Buffer.from("ftypheic")];
+  t.after(() => { solid = 90; });
+  for (const site of [true, false]) for (const [bytes, clear, ending] of [
+    [jpg, 255, "jpg"], [heic, 255, "jpg"], [png, 255, "png"], [jpg, 90, "png"], [heic, 90, "png"],
+  ]) {
+    solid = clear;
+    const photo = { size: 500, name: "kite.photo", slice: () => new Blob([Uint8Array.from(bytes)]) };
+    const { shown, file, type, fields } = await mount(t, { site, result: rgb, photo });
+    const save = shown.at(-1).children.at(-1), widthField = fields.at(-1);
+    assert.equal(save.textContent, "Save " + ending.toUpperCase());
+    await save.onclick();
+    assert.deepEqual([file()[0], type()], ["kite-upscaled." + ending, ending === "jpg" ? "image/jpeg" : "image/png"]);
+    widthField.value = "16";
+    widthField.oninput();
+    await save.onclick();
+    assert.equal(file()[0], "kite-upscaled-16." + ending);
+  }
+});
+
+test("the website opens a sharp photo zoomed in once the picture is on the page, and a small or low one whole", async t => {
+  const was = globalThis.ResizeObserver, seen = [];
+  t.after(() => { if (was) globalThis.ResizeObserver = was; else delete globalThis.ResizeObserver; });
+  globalThis.ResizeObserver = class {
+    constructor(run) { this.run = run; }
+    observe(node) { seen.push({ node, run: this.run, watcher: this }); }
+    disconnect() { this.gone = true; }
+  };
+  for (const [room, tall, level] of [[4, 200, "4×"], [7, 200, "2×"], [W, 200, "1×"], [4, 119, "1×"]]) {
+    seen.length = 0;
+    const { shown: [comparison] } = await mount(t, { site: true, result: rgb });
+    const zoom = comparison.tools.children[1], { node, run, watcher } = seen.at(-1);
+    assert.equal(node, comparison.frame);
+    // The studio is still showing progress, so the picture has no size yet.
+    Object.assign(node, { offsetWidth: 0, offsetHeight: 0 });
+    run();
+    assert.equal(zoom.textContent, "1×");
+    Object.assign(node, { offsetWidth: room, offsetHeight: tall });
+    run();
+    assert.equal(zoom.textContent, level, `${room} px of room, ${tall} px tall`);
+    assert.ok(watcher.gone, "later resizes leave the person's zoom alone");
+  }
+});
+
+test("without the before and after view, the finished photo still shows and saves", async t => {
+  const was = globalThis.ResizeObserver;
+  t.after(() => { viewLost = false; if (was) globalThis.ResizeObserver = was; else delete globalThis.ResizeObserver; });
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  viewLost = true;
+  const { shown, file, fields } = await mount(t, { site: true, result: rgb });
+  const [viewport, dimensions] = shown, photo = viewport.children[0];
+  const { data: base } = photo.getContext().getImageData(0, 0, W * 4, H * 4);
+  assert.deepEqual(photo.pixels, blendExpected(base, 1), "the whole enhanced picture");
+  assert.deepEqual(fields, [dimensions.children[0]]);
+  await shown.at(-1).children[0].onclick();
+  assert.equal(file()[0], "kite-upscaled.png");
 });

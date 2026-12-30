@@ -401,7 +401,6 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
   const cachedHits = [];
 
   const headers = { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" };
-  // Use real local runtime builds. This exercises inference, not CDN delivery.
   await page.route(/^https?:/, async route => {
     const url = new URL(route.request().url());
     if (["localhost", "127.0.0.1"].includes(url.hostname)) return route.fallback();
@@ -409,25 +408,6 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
     if (media) return media;
     // The chat card shows the tool's own icon.
     if (/^\/art\/tools\/[a-z-]+\.svg$/.test(url.pathname)) return route.fulfill({ path: join(ROOT, "public", url.pathname), headers });
-    if (url.hostname === "cdn.jsdelivr.net") {
-      // The bundled library defaults to a directory string. The panel expects
-      // separate module and WASM paths when choosing a runtime mirror.
-      if (url.pathname.startsWith("/npm/@huggingface/transformers@")) {
-        return route.fulfill({ headers, contentType: "text/javascript", body: `
-          import { env } from "./transformers.min.js";
-          export * from "./transformers.min.js";
-          env.backends.onnx.wasm.wasmPaths = {
-            mjs: new URL("./ort-wasm-simd-threaded.mjs", import.meta.url).href,
-            wasm: new URL("./ort-wasm-simd-threaded.wasm", import.meta.url).href,
-          };
-        ` });
-      }
-      const file = basename(url.pathname);
-      const dir = file === "transformers.min.js" ? "public/edit-video-runtime" : "node_modules/onnxruntime-web/dist";
-      if (file === "transformers.min.js" || /^ort[.a-z-]+\.(mjs|wasm)$/.test(file)) {
-        return route.fulfill({ path: join(ROOT, dir, file), headers });
-      }
-    }
     const mirror = /^https:\/\/models\.tooldrawer\.app\/v1\/([a-f0-9]{64})\.bin(?:\.gz)?$/.exec(url.href);
     const sha = url.href === webUpscaler.url ? WEB_UPSCALE_SHA : mirror?.[1];
     if (sha) {
@@ -440,6 +420,7 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
     liveSiteBlocked.push(url.origin + url.pathname);
     return route.abort("blockedbyclient");
   });
+  // Real pinned runtime files. This exercises inference, not CDN delivery.
   await routeImageRuntime(page);
 
   // Intercept every telemetry event batch locally; nothing leaves the machine.
@@ -519,7 +500,7 @@ async function openSimulatedPanel(page, request, id) {
   const save = async (button, label) => {
     const before = await page.evaluate(() => window.saves.length);
     await button.click();
-    await app.getByRole("button", { name: "Save via chat app" }).click();
+    await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(before + 1);
     const file = await page.evaluate((n) => window.saves[n], before);
     const name = basename(file.uri);
@@ -544,7 +525,7 @@ async function persistEvidence(name, content) {
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
 
 async function waitReady(root, button, audit) {
-  const retry = btn(root, "Retry");
+  const retry = btn(root, / again$/);
   await expect(button.or(retry)).toBeVisible({ timeout: 180_000 });
   expect(audit.liveSiteBlocked, "uncached requests").toEqual([]);
   await expect(retry).toBeHidden();

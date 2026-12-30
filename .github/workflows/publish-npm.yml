@@ -40,7 +40,7 @@ env:
   EXPECTED: ${{ inputs.integrity }}
   # The reviewed 0.12.0 archive. Never copy a new value here from a run that
   # did not match: any package change needs its own review and a new pin.
-  APPROVED_INTEGRITY: sha512-KaX11q/uvUK/DVmoUVwrDJLUCjthD/i3hT5hEPyOwLAhKmbd3rJfvTLWIMuuPZQgzm2OP5vqJASex2DhHgC93g==
+  APPROVED_INTEGRITY: sha512-yPFQUtk4JiTuKi3M+m7SItTl+XMl+bftsrd8i1MPHGOZxLfy2x3ghsGUv4WdtJ4LUw++tEUpSICDb+7snrttUw==
   npm_config_registry: https://registry.npmjs.org/
   # The newest Check run for this exact commit's push to main must be green.
   # A dev or pull request run does not count. There is no override.

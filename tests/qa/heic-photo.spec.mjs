@@ -3,6 +3,7 @@ import { test, expect, download } from "./fixture.mjs";
 import { HEIC_RED } from "../fixtures/heic-red.mjs";
 import { heifWithIdat, withIrot } from "../heif-build.mjs";
 import { parseHevcStill } from "../../src/tools/heif.js";
+import { imageSize } from "../../src/tools/local-vision.js";
 
 test.use(devices["Pixel 7"]);
 
@@ -22,7 +23,7 @@ async function chooseHeic(page, id, file) {
 }
 
 async function heicOutcome(page, panel, id, dimensions) {
-  const label = id === "cutout" ? "Save transparent PNG" : "Save PNG";
+  const label = id === "cutout" ? "Save transparent PNG" : "Save JPG";
   const save = panel.getByRole("button", { name: label, exact: true });
   // The result and the status can both contain notes. Read only the status.
   let preview;
@@ -36,9 +37,10 @@ async function heicOutcome(page, panel, id, dimensions) {
   }, { timeout: 15_000 }).toMatch(/^(preview|unsupported|decoded)$/);
   if (preview) {
     await expect(panel.locator("canvas").first()).toBeVisible();
-    const bytes = await download(page, save, /\.png$/);
-    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
-    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual(dimensions);
+    const bytes = await download(page, save, id === "cutout" ? /\.png$/ : /\.jpg$/);
+    expect(bytes.subarray(0, 3).toString("hex")).toBe(id === "cutout" ? "89504e" : "ffd8ff");
+    const { width, height } = imageSize(bytes);
+    expect([width, height]).toEqual(dimensions);
   }
 }
 

@@ -1,17 +1,23 @@
 // Builds code a chat panel needs only after a choice as hashed
 // /tool-local-<hash>.js files: the unfinished-recording and damaged-photo
-// checks, the HEIC decoder, the recorded voice examples and the diagnostics log
-// viewer. A panel is one HTML file with a size limit, so it fetches each with verifiedImport (pinned
-// SHA-256) when it needs it. The website loads the same modules as chunks.
+// checks, the sound rescue for camera videos, the last steps on a photo, its
+// before and after view, the HEIC decoder, the recorded voice examples, help with a script of the person's
+// own and the diagnostics log viewer. A panel is one HTML file with a size
+// limit, so it fetches each with verifiedImport (pinned SHA-256) when it needs
+// it. The website loads the same modules as chunks.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-// Module in src, and the modules beside it that load it with import().
+// Module in src, and the modules in src/tools or beside it that load it with import().
 const ON_DEMAND = {
   "tools/audio-copy.js": ["wav-input.js", "studio.js"],
   "tools/image-copy.js": ["local-vision.js", "studio.js"],
+  "tools/mp4-audio.js": ["wav-input.js"],
+  "tools/last-steps.js": ["inference.js"],
+  "ui/components/image-compare.js": ["local-vision.js"],
   "tools/heic-decode.js": ["local-vision.js", "heic-lazy.js"],
+  "tools/voice-words.js": ["voice.js"],
   "ui/diagnostics-view.js": ["metrics.js"],
 };
 
@@ -52,9 +58,11 @@ export async function buildCopyChecks({ root }) {
   for (const [module, importers] of Object.entries(ON_DEMAND)) {
     const { code, file, load: whole } = await bundle({ entrypoints: [path.join(root, "src", module)] }, module);
     // Shorter than the wait in load-check.js, so a stalled check is asked for again.
-    const load = module.endsWith("-copy.js") ? whole.replace(/\)$/, ",30000)") : whole;
+    // A photo can do without its last steps and its view, so it waits for them less.
+    const limit = /-(?:copy|audio)\.js$/.test(module) ? 30000 : /-(?:steps|compare)\.js$/.test(module) ? 10000 : 0;
+    const load = limit ? whole.replace(/\)$/, `,${limit})`) : whole;
     chunks[file] = code;
-    for (const importer of importers) edits.set(importer, [...(edits.get(importer) ?? []), [`import("./${path.basename(module)}")`, load]]);
+    for (const importer of importers) edits.set(importer, [...(edits.get(importer) ?? []), [`import("${module.includes("components/") ? "../" + module : "./" + path.basename(module)}")`, load]]);
   }
   const verified = path.join(root, "src/tools/verified-import.js");
   const samples = await bundleSamples(root);
@@ -63,7 +71,7 @@ export async function buildCopyChecks({ root }) {
     name: "on-demand-download",
     setup(build) {
       // Swap the import itself, so the wait in load-check.js covers the download.
-      build.onLoad({ filter: /\/src\/(?:tools\/(?:wav-input|local-vision|studio|heic-lazy)|ui\/metrics)\.js$/ }, async ({ path: file }) => {
+      build.onLoad({ filter: /\/src\/(?:tools\/(?:wav-input|local-vision|studio|heic-lazy|inference|voice)|ui\/metrics)\.js$/ }, async ({ path: file }) => {
         let source = await fs.promises.readFile(file, "utf8");
         for (const [from, to] of edits.get(path.basename(file))) {
           if (!source.includes(from)) throw Error(`copy-check-asset: ${file} no longer contains ${from}.`);

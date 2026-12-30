@@ -10,6 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { rendererMiB, monitorRenderer } from "./renderer-memory.mjs";
 import { pipelineScript } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
+import * as steps from "../../src/tools/last-steps.js";
 import { compactScript } from "../../src/tools/compact-worker.js";
 import { engineScript } from "../../src/tools/engine-runtime.js";
 import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
@@ -179,8 +180,8 @@ async function measure(browser, row, voice, profile) {
   }, { speechCuts: speechCuts.toString() });
   // The app's own worker programs, built as infer() builds them.
   await page.evaluate(src => { window.appWorkers = src; }, {
-    upscale: compactScript(),
-    cutout: pipelineScript("cutout", modelFiles),
+    upscale: compactScript(1, steps.colorScript()),
+    cutout: pipelineScript("cutout", modelFiles, steps),
     engine: engineScript(null),
   });
   report.profile = await page.evaluate(() => ({

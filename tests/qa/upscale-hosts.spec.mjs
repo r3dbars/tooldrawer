@@ -81,7 +81,7 @@ for (const path of ["GPU", "CPU"]) {
   test(`@site @upscale @error ${path}: with every copy down it says so, and Retry finishes`, async ({ page, context }) => {
     const answers = { gzip: "down", ours: "down", source: "lost" }, tool = await open(page, context, path, answers);
     await tool.studio.getByRole("button", { name: "Try a sample" }).click();
-    const retry = tool.studio.getByRole("button", { name: "Retry", exact: true });
+    const retry = tool.studio.getByRole("button", { name: / again$/ });
     await expect(retry).toBeVisible({ timeout: 60_000 });
     await expect(tool.studio.getByRole("status")).toContainText("Check your connection, then try again.");
     expect(await tool.saved()).toEqual([]);
@@ -102,7 +102,7 @@ for (const path of ["GPU", "CPU"]) {
     await page.waitForTimeout(13_000);
     expect([tool.asked, await tool.saved()]).toEqual([["gzip"], []]);
     answers.gzip = "good";
-    await tool.studio.getByRole("button", { name: "Retry", exact: true }).click();
+    await tool.studio.getByRole("button", { name: / again$/ }).click();
     await expect(tool.save).toBeEnabled({ timeout: 90_000 });
     expect(tool.asked).toEqual(["gzip", "gzip"]);
   });

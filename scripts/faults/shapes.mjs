@@ -48,7 +48,7 @@ function labelOf(event, key, p) {
   return asLabel(p[key]);
 }
 // The export's test-traffic exclusions (scripts/posthog-scope.mjs), as the queries apply them.
-const adoption = p => !isTestTraffic(p);
+const adoption = e => !isTestTraffic(e.properties, e.timestamp);
 
 // Expand a window into delivered PostHog events with per-copy IDs. The Worker's own events keep
 // their fixed distinct_id (tooldrawer-worker), as in production.
@@ -74,7 +74,7 @@ function joined(capture, p) {
     loadLabels.set(capture, byLoad = new Map());
     for (const e of capture.posthog) {
       const q = e.properties ?? {};
-      if (e.event !== "td_model_load" || q.load == null) continue;
+      if (e.event !== "td_model_load" || q.load == null || !adoption(e)) continue;
       const m = byLoad.get(String(q.load)) ?? byLoad.set(String(q.load), {}).get(String(q.load));
       for (const k of LOAD_LABELS) if (q[k] != null) m[k] = q[k];
     }
@@ -86,7 +86,7 @@ function joined(capture, p) {
 export function diagnosticsAggregate(window, captures) {
   const groups = new Map();
   for (const { item: e, rename, cap } of copies(window, captures, c => c.posthog)) {
-    if (!DIAG_EVENTS.includes(e.event) || !adoption(e.properties ?? {})) continue;
+    if (!DIAG_EVENTS.includes(e.event) || !adoption(e)) continue;
     const p = joined(cap, e.properties ?? {});
     const labels = [e.event, ...LABELS.slice(1).map(k => labelOf(e.event, k, p))];
     const key = labels.join("|");
@@ -106,10 +106,10 @@ export function agentExport(window, captures, { previous = false, thin = 1 } = {
   const results = [];
   let n = 0;
   const thinned = window.map(([id, w]) => [id, Math.max(1, Math.round(w / thin))]);
-  for (const { item: e, i, rename } of copies(thinned, captures, c => c.posthog)) {
+  for (const { item: e, i, rename, cap } of copies(thinned, captures, c => c.posthog)) {
     if (!/^td_|^\$mcp_/.test(e.event) || ["td_error", "td_model_load", "td_panel", "td_control"].includes(e.event)) continue;
-    const p = e.properties ?? {};
-    if (!adoption(p)) continue;
+    if (!adoption(e)) continue;
+    const p = joined(cap, e.properties ?? {});
     const t = start + ((n++ * 7919 + i * 104729) % (7 * DAY - 60000)) + Math.min(59000, Number(p.elapsed_ms) || 0);
     results.push([randomUUID(), new Date(t).toISOString(), rename(distinctOf(e)), e.event, ...keys.map(k => p[k] ?? null)]);
   }

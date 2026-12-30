@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { newQaRun } from "../src/telemetry/qa-run.js";
 import { validEvent } from "../src/worker/event-schema.js";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -636,13 +637,13 @@ test("X-Accepted-Events parsing handles malformed/boundary values and sync fetch
   begin("voice", "script");
   await tick();
   assert.equal(sent.at(-1).length, 2);
-  // Batch of 1 with X-Accepted-Events: 0 -> carries prior 1 and loses this 1 -> next reports missing_events: 1.
+  // Batch of 1 with X-Accepted-Events: 0 -> carries prior 1 and loses this 1 -> next reports missing_events: 2.
   begin("voice", "script");
   await tick();
   assert.equal(sent.at(-1)[0].missing_events, 1);
   begin("voice", "script");
   await tick();
-  assert.equal(sent.at(-1)[0].missing_events, 1, "explicit X-Accepted-Events: 0 marks full batch lost");
+  assert.equal(sent.at(-1)[0].missing_events, 2, "explicit X-Accepted-Events: 0 marks full batch lost");
 
   // Synchronous fetch throw counts exact lost events without aborting subsequent sends.
   syncThrow = true;
@@ -688,4 +689,225 @@ test("missing_events caps each event at 10000 and carries the remainder to the n
   assert.equal(sent[1][0].missing_events, 5, "second recovery event carries exact 5 remainder");
   assert.equal(sent[2][0].missing_events, undefined, "third event reports no further loss");
   assert.ok(validEvent(sent[0][0]) && validEvent(sent[1][0]));
+});
+
+for (const status of [403, 202]) {
+  test("audit ticket loss stays out of ordinary reports after a " + status + " reply", async t => {
+    fakeClock(t);
+    const run = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
+    const now = Date.now();
+    const audit = `${now}.${crypto.randomUUID()}.openai.audit.qa-${run}.${"A".repeat(43)}=`;
+    const normal = `${now + 1}.${crypto.randomUUID()}.openai.${"B".repeat(43)}=`;
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const { calls } = panelPage(t, { reply: n => n === 1 ? pending : new Response("{}", { status: 202 }) });
+    const { startMetrics, connected, acceptPanelTicket, begin } = await import("../src/ui/metrics.js?audit-loss-" + status);
+    startMetrics("panel", true);
+    connected("ChatGPT", {});
+    acceptPanelTicket(audit);
+    begin("voice", "script");
+    acceptPanelTicket(normal);
+    finish(new Response("{}", { status, headers: { "X-Accepted-Events": "0" } }));
+    await tick();
+    begin("voice", "script");
+    await tick();
+    assert.equal(calls[0].body.ticket, audit);
+    assert.equal(calls[1].body.ticket, normal);
+    assert.equal(calls[1].body.events[0].missing_events, undefined);
+  });
+}
+
+test("ordinary losses survive a temporary audit ticket without appearing on it", async t => {
+  fakeClock(t);
+  const run = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
+  const now = Date.now();
+  const ticket = (offset, mark = "") => `${now + offset}.${crypto.randomUUID()}.openai.${mark}${"A".repeat(43)}=`;
+  const { calls } = panelPage(t, { reply: n => new Response("{}", { status: n === 1 ? 400 : 202 }) });
+  const { startMetrics, connected, acceptPanelTicket, begin } = await import("../src/ui/metrics.js?ordinary-loss");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  for (const value of [ticket(0), ticket(1, `audit.qa-${run}.`), ticket(2)]) {
+    acceptPanelTicket(value);
+    begin("voice", "script");
+    await tick();
+  }
+  assert.equal(calls[1].body.events[0].missing_events, undefined);
+  assert.equal(calls[2].body.events[0].missing_events, calls[0].body.events.length);
+});
+
+const auditTicket = (run = newQaRun()) => `${Date.now()}.${crypto.randomUUID()}.openai.audit.qa-${run}.${"A".repeat(43)}=`;
+const eventsOf = calls => calls.flatMap(c => c.body.events);
+
+for (const [signal, value] of [["globalPrivacyControl", true], ["doNotTrack", "1"]]) {
+  test(`late ${signal} stops queued card diagnostics, retries and new runs`, async t => {
+    const clock = fakeClock(t);
+    const { calls } = panelPage(t, { reply: () => new Response(null, { status: 429 }) });
+    const m = await import("../src/ui/metrics.js?late-" + signal);
+    m.startMetrics("panel", true);
+    m.acceptPanelTicket(auditTicket());
+    const finish = m.begin("voice", "script");
+    await tick();
+    assert.ok(clock.pending().some(timer => timer.ms === 1500));
+    if (signal === "globalPrivacyControl") finish("ready");
+    navigator[signal] = value;
+    if (signal === "doNotTrack") {
+      await clock.advance(1500);
+      assert.equal(calls.length, 1, "retry alone rechecks DNT");
+      finish("ready");
+    }
+    window.dispatchEvent(new Event("pagehide"));
+    m.begin("voice", "script")("ready");
+    await clock.advance(30000);
+    assert.equal(calls.length, 1);
+    assert.equal(m.diagnosticSummary().reporting, "off");
+  });
+}
+
+test("a late audit response marks both queued events and the original refused batch on retry", async t => {
+  const clock = fakeClock(t);
+  const run = newQaRun();
+  const headers = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run };
+  const { calls } = panelPage(t, { reply: n => new Response(null, { status: n === 1 ? 429 : 202, headers }) });
+  const m = await import("../src/ui/metrics.js?audit-pending");
+  m.startMetrics("panel", true);
+  m.acceptPanelTicket(makeTicket());
+  m.begin("voice", "script")("ready");
+  await tick();
+  await clock.advance(1500);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2].body.events.map(e => e.id), calls[0].body.events.map(e => e.id));
+  assert.ok(eventsOf(calls.slice(1)).every(e => e.probe === "audit" && e.qa_run === run));
+});
+
+test("a cached card resumes without an exit or a second close", async t => {
+  fakeClock(t);
+  const { calls } = panelPage(t);
+  const m = await import("../src/ui/metrics.js?cached-card");
+  m.startMetrics("panel", true);
+  m.acceptPanelTicket(auditTicket());
+  m.begin("voice", "script");
+  for (const type of ["pagehide", "pageshow"])
+    window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+  assert.equal(eventsOf(calls).filter(e => e.event === "run_closed" || e.action === "exit").length, 0);
+  m.hostClosing();
+  window.dispatchEvent(new Event("pagehide"));
+  assert.equal(eventsOf(calls).filter(e => e.event === "run_closed").length, 1);
+});
+
+test("a run without a ticket consumes its call before diagnostics start", async t => {
+  fakeClock(t);
+  const { calls } = panelPage(t);
+  const m = await import("../src/ui/metrics.js?no-ticket-run");
+  m.startMetrics("panel", true);
+  m.opened("voice", "host");
+  m.bindCall("voice", crypto.randomUUID(), true);
+  m.begin("voice", "script")("ready");
+  m.acceptPanelTicket(auditTicket());
+  m.begin("voice", "script")("ready");
+  m.hostClosing();
+  const events = eventsOf(calls);
+  assert.equal(events.find(e => e.event === "run_started").call_link, "consumed");
+  assert.ok(events.every(e => !e.call_id));
+});
+
+test("renewal reports dropped queued events once and never finishes a run begun in the ticket gap", async t => {
+  const run = newQaRun(); // The server renews a card within its own QA run.
+  const clock = fakeClock(t);
+  let wall = Date.now();
+  t.mock.method(Date, "now", () => wall);
+  const { calls } = panelPage(t);
+  const m = await import("../src/ui/metrics.js?renew-gap");
+  m.startMetrics("panel", true);
+  m.acceptPanelTicket(auditTicket(run));
+  m.begin("voice", "script")("ready");
+  wall += 1800000;
+  await clock.advance(450);
+  const unseen = m.begin("voice", "script");
+  m.acceptPanelTicket(auditTicket(run));
+  unseen("ready");
+  unseen("failed");
+  const finish = m.begin("voice", "script");
+  finish("ready");
+  finish("failed");
+  m.hostClosing();
+  const events = eventsOf(calls);
+  const starts = events.filter(e => e.event === "run_started");
+  assert.equal(starts.length, 2);
+  assert.deepEqual(events.filter(e => e.event === "run_finished").map(e => e.run), [starts[1].run]);
+  assert.equal(events.reduce((sum, e) => sum + (e.missing_events || 0), 0), 1);
+});
+
+test("a rejected ticket counts the refused batch and queued finish once on renewal", async t => {
+  const run = newQaRun(); // The server renews a card within its own QA run.
+  fakeClock(t);
+  const { calls } = panelPage(t, { reply: n => new Response(null, { status: n === 1 ? 403 : 202 }) });
+  const m = await import("../src/ui/metrics.js?reject-queued");
+  m.startMetrics("panel", true);
+  m.acceptPanelTicket(auditTicket(run));
+  m.begin("voice", "script")("ready");
+  await tick();
+  m.acceptPanelTicket(auditTicket(run));
+  m.begin("voice", "script")("ready");
+  m.hostClosing();
+  const sent = eventsOf(calls.slice(1));
+  assert.equal(sent.reduce((sum, e) => sum + (e.missing_events || 0), 0), calls[0].body.events.length + 1);
+  assert.equal(sent.filter(e => e.event === "run_finished").length, 1);
+});
+
+test("website pagehide applies a late audit mark to a sleeping retry and a queued finish", async t => {
+  fakeClock(t);
+  const run = newQaRun();
+  const headers = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run };
+  const batches = page(t, { reply: n => n === 1 ? new Response(null, { status: 429 }) : new Response(null, { status: 202, headers }) });
+  const m = await import("../src/ui/metrics.js?late-web-probe");
+  m.startMetrics("app");
+  m.begin("voice", "script");
+  await tick();
+  m.begin("voice", "script")("ready");
+  await tick();
+  window.dispatchEvent(new Event("pagehide"));
+  const closing = batches.slice(2).flat();
+  assert.ok(closing.some(e => e.event === "run_finished"));
+  assert.ok(closing.some(e => e.id === batches[0][0].id));
+  assert.ok(closing.every(e => e.probe === "audit" && e.qa_run === run));
+});
+
+test("a run started with a valid ticket finishes once after renewal with its original call", async t => {
+  fakeClock(t);
+  let wall = Date.now();
+  t.mock.method(Date, "now", () => wall);
+  const { calls } = panelPage(t);
+  const m = await import("../src/ui/metrics.js?renew-live");
+  m.startMetrics("panel", true);
+  const run = newQaRun();
+  m.acceptPanelTicket(auditTicket(run));
+  const call = crypto.randomUUID();
+  m.bindCall("voice", call);
+  const finish = m.begin("voice", "script");
+  wall += 1800000;
+  m.acceptPanelTicket(auditTicket(run));
+  finish("ready");
+  finish("failed");
+  m.hostClosing();
+  const events = eventsOf(calls);
+  const start = events.find(e => e.event === "run_started");
+  assert.deepEqual(events.filter(e => e.event === "run_finished").map(e => [e.run, e.call_id, e.action]),
+    [[start.run, call, "ready"]]);
+  assert.notEqual(calls[0].body.ticket, calls.at(-1).body.ticket);
+});
+
+test("losses continue on a renewed ticket of the same QA run and never on another run's", async t => {
+  fakeClock(t);
+  const { calls } = panelPage(t, { reply: n => new Response(null, { status: n < 3 ? 400 : 202 }) });
+  const m = await import("../src/ui/metrics.js?audit-run-loss");
+  m.startMetrics("panel", true);
+  const run = newQaRun();
+  for (const value of [run, run, newQaRun()]) {
+    m.acceptPanelTicket(auditTicket(value));
+    m.begin("voice", "script");
+    await tick();
+  }
+  const [first, renewed, other] = calls.map(c => c.body.events);
+  assert.equal(renewed[0].missing_events, first.length);
+  assert.ok(other.every(e => e.missing_events === undefined));
 });

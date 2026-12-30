@@ -163,7 +163,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       // requests. Keep all three on the same mirror, without moving model
       // data or retrying inference errors.
       const mirror = path => path.replace(cdn, fastly);
-      lib = await import(mirror(url));
+      // import() hides the server's answer. Ask for it, so a failing server is not called a lost connection.
+      lib = await import(mirror(url)).catch(async e => { throw Object.assign(e, { status: (await fetch(mirror(url)).catch(() => e)).status }); });
       if (voice) {
         // Kokoro 1.2.1 bundles Transformers 3.5.1 and exposes a setter only.
         lib.env.wasmPaths = fastly + "npm/@huggingface/transformers@3.5.1/dist/";
@@ -186,7 +187,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     }
 
     const sizes = new Map(), weights = new Set();
-    let totalBytes = 0, lastUpdate = -Infinity, dirty = false, fetched = false;
+    let totalBytes = 0, lastUpdate = -Infinity, dirty = false, fetched = false, heard;
     // Weights are fetched (or read from Cache Storage) before the ONNX session
     // starts. Network bytes counted by the delivery hook mean a cache miss.
     function fetchDone() {
@@ -227,6 +228,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
         totalBytes += p.loaded - prev;
         dirty = true;
         const t = now();
+        if (heard !== undefined && weights.has(p.file)) heard = t;
         if (t - lastUpdate >= 120) flush(t);
       },
     };
@@ -241,6 +243,12 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       // A direct retry needs a fresh library in that case too.
       const removed = !gpu && error?.name !== "AbortError" && await repair?.(files, voice ? kokoroId : "moonshine-tiny-ONNX");
       if (stage === "model_session" || (!voice && removed)) self[failed] = (self[failed] || 0) + 1;
+      // Preserve sibling downloads before retrying in a fresh worker.
+      if (!voice && removed && weights.size && !stats.dropped) {
+        heard = now();
+        while (weights.size && !stats.dropped && now() - heard < 15000)
+          await new Promise(done => setTimeout(done, 50));
+      }
       if (removed)
         throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", cacheRemoved: !voice });
       throw error;
@@ -268,7 +276,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       if (input.prepare || !current()) return {};
       const pcm = await model(input.text, input.voice, current);
       if (!pcm) return {};
-      return pack(pcm, model.sampleRate || 24000);
+      return pack(pcm, model.sampleRate || 24000, input.gain);
     }
     // Keep concurrent speech assets together. A retry replaces the previous
     // attempt for that file. Only the aggregate leaves the worker.
@@ -297,7 +305,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
         progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began) });
       }
       if (input.prepare || !current()) return {};
-      return pack(await model(input.text, input.voice, current), 24000);
+      return pack(await model(input.text, input.voice, current), 24000, input.gain);
     }
     if (!model) {
       const began = now();
@@ -328,7 +336,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     await checkVoice(input.voice, note);
     if (!current()) return;
     const result = await guarded(gpu, model.generate(input.text, { voice: input.voice }));
-    return pack(result.audio, result.sampling_rate);
+    return pack(result.audio, result.sampling_rate, input.gain);
   }
   return async (request, progress, current = () => true, note = () => {}) => {
     stage = model ? "model_infer" : "model_fetch";

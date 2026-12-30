@@ -51,6 +51,20 @@ test("parallel calls download once, reject corrupt bytes offline and repair them
   assert.equal(await readFile(other, "utf8"), "keep");
 });
 
+test("offline, every tool names the command that fetches its own model", async t => {
+  await sandbox(t);
+  const previous = process.env.QA_MODEL_DIR;
+  process.env.QA_MODEL_DIR = join(process.env.TOOLDRAWER_CACHE_DIR, "none");
+  t.after(() => { if (previous === undefined) delete process.env.QA_MODEL_DIR; else process.env.QA_MODEL_DIR = previous; });
+  for (const tool of ["transcribe", "upscale", "find-moments", "identify-speakers", "remove-music", "edit-video", "reframe-video"]) {
+    await assert.rejects(prepareCache(tool, { offline: true }), (error) => {
+      assert.equal(error.message, "This tool's model is not on this computer yet, and offline mode is on.", tool);
+      assert.ok(error.hint.startsWith(`While online, run \`tooldrawer cache prepare ${tool}\`, then try again offline.`), error.hint);
+      return true;
+    });
+  }
+});
+
 test("three independent stdio processes share one verified download", async t => {
   const dir = await sandbox(t);
   const source = `

@@ -11,6 +11,45 @@ const seed = page => page.evaluate(async ({ name, urls }) => {
   for (const url of urls) await cache.put(url, new Response("synthetic"));
 }, { name: FIND_MOMENTS_CACHE, urls: FIND_MOMENTS_ASSETS.map(asset => asset.url) });
 
+test("@find-moments @site a tab opened offline repairs a damaged tool page on reconnect", async ({ browser, baseURL }) => {
+  expect(new URL(baseURL).hostname).toBe("127.0.0.1");
+  const context = await browser.newContext({ serviceWorkers: "allow" });
+  try {
+    await context.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+    const first = await context.newPage();
+    await first.goto(qaRunUrl(baseURL + "/health"));
+    await seed(first);
+    await first.goto(qaRunUrl(baseURL + "/find-moments"));
+    await expect.poll(() => first.evaluate(async () => !!navigator.serviceWorker.controller &&
+      !!(await caches.match("/td-offline-complete")))).toBe(true);
+    const savedPage = tab => tab.evaluate(async () => (await caches.match("/transcribe"))?.text());
+    const original = await savedPage(first);
+    expect(original).toContain("Speech to Text");
+    await first.close();
+
+    await context.setOffline(true);
+    const page = await context.newPage();
+    expect((await page.goto(qaRunUrl(baseURL + "/find-moments"))).fromServiceWorker()).toBe(true);
+    await expect(page.locator(".model-note")).toContainText("Ready on this device");
+    await page.evaluate(async () => {
+      const shell = await caches.open((await caches.keys()).find(name => name.startsWith("td-offline-shell-")));
+      const { headers } = await shell.match("/transcribe");
+      await shell.put("/transcribe", new Response("damaged", { headers }));
+    });
+    // Let the initial one-second save timer fire without a connection.
+    await page.waitForTimeout(2000);
+    expect(await savedPage(page)).toBe("damaged");
+    await context.setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    await expect.poll(async () => await savedPage(page) === original).toBe(true);
+    await context.setOffline(true);
+    expect((await page.goto(qaRunUrl(baseURL + "/transcribe"))).fromServiceWorker()).toBe(true);
+    await expect(page.locator("#toolSwitchName")).toHaveText("Speech to Text");
+  } finally {
+    await context.close();
+  }
+});
+
 test("@find-moments @site Clear cache while the other tab is still downloading its first worker", async ({ browser, baseURL }) => {
   expect(new URL(baseURL).hostname).toBe("127.0.0.1");
   const held = Promise.withResolvers(), release = Promise.withResolvers();

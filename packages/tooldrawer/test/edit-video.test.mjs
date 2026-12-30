@@ -80,6 +80,21 @@ describe("cuts an agent chose", () => {
   beforeEach(() => { cache = process.env.TOOLDRAWER_CACHE_DIR; process.env.TOOLDRAWER_CACHE_DIR = path.join(dir, "cache"); });
   afterEach(() => { if (cache === undefined) delete process.env.TOOLDRAWER_CACHE_DIR; else process.env.TOOLDRAWER_CACHE_DIR = cache; });
 
+  it("says it is listing words when no video is made", async () => {
+    const heard = async (options) => {
+      const said = [];
+      const { parts } = stage({ edit: async ({ bound }) => {
+        for (const at of [0.01, 0.3, 0.97]) await bound.tooldrawerProgress(at);
+        return { facts: { analysis } };
+      } });
+      await editVideo({ inputPath: clip, onProgress: ({ message }) => said.push(message), ...options }, parts).catch(() => {});
+      return said;
+    };
+    const listed = await heard({ analyzeOnly: true });
+    assert.ok(listed.includes("Listing the words") && !listed.includes("Making the new video"), listed.join());
+    assert.ok((await heard({ overwrite: true })).includes("Making the new video"));
+  });
+
   it("numbers every word and pause, saves no video and answers the second time at once", async () => {
     const { seen, parts } = listing();
     const first = await editVideo({ inputPath: clip, analyzeOnly: true }, parts);
@@ -251,6 +266,9 @@ describe("edit video", () => {
     await assert.rejects(editVideo({ inputPath: clip }, failing({ plain: true, message: "Could not finish checking the sound.", code: "worker_failed" })), serverError);
     await assert.rejects(editVideo({ inputPath: clip }, failing({ plain: true, message: "This video has no sound.", code: "empty_input" })),
       { code: "invalid_input", message: "This video has no sound." });
+    const silent = { plain: true, message: "This video has no sound, so there are no words to edit.", code: "empty_input" };
+    assert.equal(pageError(silent).message, silent.message);
+    assert.equal(pageError(silent, "add-captions").message, "This video has no sound, so there are no words to caption.");
     assert.equal(pageError({ message: "x is undefined", code: "TypeError" }).message, "Could not edit this video.");
     assert.equal(pageError({ plain: true, message: "No MP4 here.", code: "not_supported" }).code, "unsupported");
     assert.equal(errorCode(pageError({ plain: true, message: "Out of memory.", code: "out_of_memory" })), "out_of_memory");

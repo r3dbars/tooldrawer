@@ -63,7 +63,7 @@ test("a cancelled download continues on the next call", async (t) => {
   }), { name: "AbortError" });
   assert.deepEqual(await readdir(dir), [PART]);
   const seen = [];
-  const asset = await fetchAsset("fixture", "weights", { onProgress: ({ loaded, total }) => seen.push([loaded, total]) });
+  const asset = await fetchAsset("fixture", "weights", { onProgress: ({ loaded, total }) => loaded && seen.push([loaded, total]) });
   assert.deepEqual(asset.bytes, BODY);
   assert.deepEqual(calls, [["raw", 0], ["raw", 2 * MIB]]);
   assert.deepEqual(seen.at(-1), [BODY.length, BODY.length]);

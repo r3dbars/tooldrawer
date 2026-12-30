@@ -15,9 +15,8 @@
 
 .hd #drawer{
   position:absolute;left:0;right:0;bottom:100%;display:block;--catalog-height:48px;height:min(var(--tall) + var(--catalog-height) + 2*var(--cell),100svh - 100%);margin:0;
-  overflow:hidden auto;scrollbar-width:none;background:var(--bg);color:var(--ink);touch-action:pan-y;
+  overflow:hidden auto;scrollbar-width:thin;background:var(--bg);color:var(--ink);touch-action:pan-y;
 }
-#drawer::-webkit-scrollbar{display:none}
 .hd :is(#drawer,#grab){visibility:hidden}
 .hd.open :is(#drawer,#grab){visibility:inherit}
 #drawer ul{
@@ -34,7 +33,7 @@
 #drawer a{
   position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;
   padding:0 7px calc(6*var(--cell) + 1px);text-align:center;
-  font-size:clamp(15px,1.040vw,24px);line-height:1.130;font-weight:560;letter-spacing:-.02em;
+  font-size:clamp(14px,1.040vw,24px);line-height:1.130;font-weight:560;letter-spacing:-.02em;
 }
 #drawer a:focus-visible{z-index:3;outline-color:#fff;outline-offset:calc(-4*var(--cell));border-radius:12px}
 #drawer a.catalog{
@@ -97,9 +96,9 @@
 #pull span{grid-area:1/1}
 #pull[aria-expanded=false] span:last-child,#pull[aria-expanded=true] span:first-child{visibility:hidden}
 html:not(.keys) #pull:focus-visible{outline:none}
-/* One white button on a screen. While the page shows its own, this one is dark. */
-.hd.calm:not(.open) .pill{background:var(--panel2);color:var(--ink)}
-@media(hover:hover){.hd.calm:not(.open) .pill:hover{background:#22242c}}
+/* One white button on a screen. The page has its own, so this one is dark until the drawer is open. */
+.hd:not(.open) .pill{background:var(--panel2);color:var(--ink)}
+@media(hover:hover){.hd:not(.open) nav .pill:hover{background:#22242c;color:var(--ink)}}
 /* The logo comes and goes in dots, see page.js. The orange inside its T says for itself whether it is visible, so a hidden logo has to be clear as well. */
 .mark{position:relative;opacity:1;translate:none;transition:none;pointer-events:auto}
 .mark[style*=hidden]{opacity:0}
@@ -165,10 +164,10 @@ html.keys .hd:focus-within{transition:none}
 /* On a narrow phone the outer walls go to the edge of the screen, or "Remove Fillers" wouldn't fit on one line. */
 @media(max-width:599px){
   .hd{--cols:2;--side:clamp(0px,8vw - 29px,6px)}
-  #drawer a{padding-left:clamp(70px,18vw + 6px,84px);font-size:clamp(14px,3.330vw + 1.500px,15px)}
+  #drawer a{padding-left:clamp(70px,18vw + 6px,84px);font-size:14px}
 }
 @media(max-width:359px){
-  #drawer a{font-size:13.500px}
+  #drawer a{font-size:13px}
   #drawer small{font-size:12px}
   .mark svg{width:106px}
   .hd .pill{padding:0 13px}

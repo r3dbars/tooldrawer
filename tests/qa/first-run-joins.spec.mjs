@@ -108,7 +108,7 @@ test("@telemetry @mcp a card result for a tool that has not loaded opens it, and
   await page.evaluate(r => window.deliver("tool-result", r), result);
   // The requested tool opens once its code has loaded, with the link applied.
   await expect(card.locator('main[data-panel="cutout"]')).toBeVisible({ timeout: 20_000 });
-  await expect(card.getByText("Card diagnostics · on", { exact: true })).toBeVisible();
+  await expect(card.getByText("Card diagnostics: on", { exact: true })).toBeVisible();
   await card.getByRole("button", { name: "Try a sample", exact: true }).click();
   await expect(card.getByRole("button", { name: "Save transparent PNG", exact: true })).toBeEnabled({ timeout: 120_000 });
   await page.frames()[1].evaluate(() => window.dispatchEvent(new Event("pagehide")));

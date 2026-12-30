@@ -5,6 +5,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { newQaRun } from "../src/telemetry/qa-run.js";
 import { validEvent } from "../src/worker/event-schema.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
@@ -230,9 +231,10 @@ test("Edit Video is judged on the website and in a card, saves included", () => 
   assert.equal(usesModel(tool), true);
   assert.deepEqual(pickTools("edit-video", coverage.liveTools()), [tool]);
   const run = randomUUID();
+  const initial = complete();
   const save = [ev("run_started", "step", { run }), ev("export", "requested", { run, format: "video", bytes_mb: 2 }),
     ev("run_finished", "step_complete", { run, ms: 2100, backend: "wasm" })];
-  const events = [...complete(), ...save].map(e => ({ ...e, tool: "edit-video" }));
+  const events = [...initial, ...save].map(e => ({ ...e, tool: "edit-video" }));
   for (const e of events) assert.ok(validEvent(structuredClone(e)), e.event + "/" + e.action);
   assert.deepEqual(judgeWeb(tool, events).gaps, []);
   assert.equal(coverage.settledWeb(events, "edit-video"), true);
@@ -306,9 +308,12 @@ test("the capability snapshot must lead the first run start of its visit", () =>
   const i = events.findIndex(e => e.event === "capability");
   const [snap] = events.splice(i, 1);
   events.push(snap);
+  assert.equal(judgeWeb(transcribe, events).items.capability, "ok");
+  snap.seq = ++seq;
+  events.unshift(events.pop());
   const row = judgeWeb(transcribe, events);
   assert.equal(row.items.capability, "invalid");
-  assert.deepEqual(row.detail.capability, ["capability/snapshot after run_started"]);
+  assert.deepEqual(row.detail.capability, ["capability/snapshot order unverified"]);
   // A snapshot from another visit does not count.
   const other = complete().map(e => e.event === "capability" ? { ...e, visit: randomUUID() } : e);
   assert.equal(judgeWeb(transcribe, other).items.capability, "invalid");
@@ -410,6 +415,30 @@ for (const [surface, judge] of [["web", judgeWeb], ["panel", coverage.judgeCard]
     assert.notEqual(row.items[item], "ok", item);
     assert.equal(coverage.settledWeb(events, transcribe.id), false);
   };
+
+  test(surface + " uses sequence across batches and requires a snapshot before the earliest start", () => {
+    const qa_run = newQaRun();
+    const events = sample().map(e => ({ ...e, probe: "audit", qa_run }));
+    const snap = events[2], start = events[3];
+    const later = { ...start, seq: ++seq, run: randomUUID(), id: randomUUID() };
+    assert.deepEqual(judge(transcribe, [...events].reverse(), { qaRun: qa_run }).gaps, []);
+    assert.equal(coverage.settledWeb(events.filter(e => e !== snap), transcribe.id), false);
+    for (const n of [start.seq, start.seq + 1, 0, -1, undefined, 1.5]) {
+      snap.seq = n;
+      assert.equal(judge(transcribe, [later, ...events]).items.capability, "invalid");
+      assert.equal(coverage.settledWeb(events, transcribe.id), false);
+    }
+  });
+
+  test(surface + " invalid sequences cannot establish a run, completion or first value", () => {
+    for (const event of ["run_started", "run_finished", "ttfv"]) {
+      for (const n of [0, -1, 1.5, 1_000_000_001, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+        const events = sample();
+        events.find(e => e.event === event).seq = n;
+        reject(events, event);
+      }
+    }
+  });
 
   test(surface + " coverage cannot borrow a finish or first value from another attempt or page", () => {
     for (const event of ["run_finished", "ttfv"]) {

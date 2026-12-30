@@ -11,6 +11,6 @@ export function chatRow(id, limits) {
   if (!limits.grok) return {};
   return {
     ...(id === "voice" && { size: JS_VOICE_SIZE }),
-    ...(!limits.saves && { output: id === "voice" ? "Listen here · WAV on the website" : "Text to copy" }),
+    ...(!limits.saves && { output: id === "voice" ? "Listen here, WAV on the website" : "Text to copy" }),
   };
 }

@@ -56,10 +56,10 @@ async function analyze(pcm, wordsOnly, offline, signal, tell) {
 
 // The video and transcript commands must use identical samples for the same
 // video. Bound the pipe even for an input with incorrect duration metadata.
-export async function videoPcm(path, signal) {
+export async function videoPcm(path, signal, clock = []) {
   const limit = 1800 * 16000;
   try {
-    const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...source(path),
+    const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...clock, ...source(path),
       "-vn", "-map", "0:a:0", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
       signal, encoding: "buffer", maxBuffer: (limit + 16000) * 4,
     });
@@ -89,14 +89,23 @@ export function timedSpeech(pcm, duration, { offline, signal = new AbortControll
 }
 
 function keepGraph(kept) {
-  const filters = [], streams = [];
+  // concat estimates a segment's final picture duration from its mean
+  // frame interval. On irregular footage that pads the sound at every join.
+  // Join audio alone and move pictures by exactly the removed movie time.
+  const filters = [], streams = [], visible = [], shifts = [];
+  let previous = 0;
   for (const [start, end] of kept) {
     const n = streams.length, span = "start=" + start + ":end=" + end;
-    filters.push("[0:v]trim=" + span + ",setpts=PTS-STARTPTS[v" + n + "]",
-      "[0:a]atrim=" + span + ",asetpts=PTS-STARTPTS[a" + n + "]");
-    streams.push("[v" + n + "][a" + n + "]");
+    const from = Math.round(start * 1e6), to = Math.round(end * 1e6);
+    visible.push(`gte(pts,${from})*lt(pts,${to})`);
+    if (from > previous) shifts.push(`gte(PTS,${from})*${from - previous}`);
+    previous = to;
+    filters.push(`[0:a]atrim=${span},asetpts=PTS-round(${from}/1000000/TB),` +
+      `${VIDEO_AUDIO_FILTER},apad=whole_dur=${to - from}us,atrim=duration=${to - from}us[a${n}]`);
+    streams.push(`[a${n}]`);
   }
-  filters.push(streams.join("") + "concat=n=" + streams.length + ":v=1:a=1[v][a]");
+  filters.push(streams.join("") + "concat=n=" + streams.length + ":v=0:a=1[a]",
+    `[0:v]settb=AVTB,select='${visible.join("+")}',setpts='PTS-(${shifts.join("+") || 0})'[v]`);
   return filters.join(";");
 }
 
@@ -209,7 +218,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
       if (!captions?.timings && !analysis) {
         if (captions) pcm = await videoPcm(inputPath, signal);
         else {
-          const audio = await run("ffmpeg", [...args, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
+          const audio = await run("ffmpeg", [...args, "-vn", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
           pcm = new Float32Array(audio.buffer, audio.byteOffset, audio.length / 4);
         }
       }
@@ -265,8 +274,12 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
             // -t stops new frames but a final frame can still last a whole
             // camera interval, even when the preview ends on black.
             const endUs = Math.round(expectedDuration * 1e6);
-            if (separateAudio) args.push("-af", `atrim=start=${tailStartUs}us,asetpts=PTS-round(${tailStartUs}/1000000/TB)`);
-            else if (tail !== "silent") args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`);
+            // FFmpeg 8 also decodes the silent padding after the last real AAC
+            // sample. End where the file says its sound does, on each clock.
+            const soundEnd = Number(audioStream?.start_time) + Number(audioStream?.duration);
+            const stop = origin => tail === "crossing" ? `:end=${Math.ceil((soundEnd - origin) * 1e6)}us` : "";
+            if (separateAudio) args.push("-af", `atrim=start=${tailStartUs}us${stop(0)},asetpts=PTS-round(${tailStartUs}/1000000/TB)`);
+            else if (tail !== "silent") args.push("-af", `atrim=start=${from}${stop(Number(info.format.start_time ?? 0))},asetpts=PTS-STARTPTS`);
             args.push("-t", String(expectedDuration),
               "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
           }
@@ -281,7 +294,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         }
         const plan = analysis ? chosenPlan(analysis, duration, { removeFillers, shortenPauses, cuts })
           : editPlan(result, duration, removeFillers, shortenPauses);
-        args.push("-filter_complex", plan.graph, "-map", "[v]", "-map", "[a]");
+        args.push("-filter_complex", plan.graph, "-map", "[v]", "-map", "[a]", "-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000");
         facts = plan.facts;
       }
     }

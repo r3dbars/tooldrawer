@@ -9,6 +9,10 @@ import { CLARITY_BYTES, CLARITY_CACHE, CLARITY_URL } from "../src/tools/edit-vid
 import origins from "../src/tools/edit-video/origins.json" with { type: "json" };
 import { CHECKS, NANO_FILES } from "../src/tools/edit-video/precise.js";
 import { clock } from "./helpers.mjs";
+import { OUR_COPIES } from "../src/tools/origin-assets.js";
+
+// These tests cover the publisher's copy. tests/our-copies.test.mjs covers ours.
+OUR_COPIES.clear();
 
 const BLOCK = 4 * 1024 * 1024;
 const WHEEL = "onnx_asr-0.13.0-py3-none-any.whl";

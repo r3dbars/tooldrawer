@@ -137,3 +137,13 @@ test("diagnostic events never count as accepted run rows", () => {
   assert.equal(mixed.coverage.accepted, plain.coverage.accepted);
   assert.equal(mixed.coverage.accepted + mixed.coverage.skipped, data.length + diagnostics.length);
 });
+
+test("projected debug flags exclude the same rows as nested properties on both windows", () => {
+  const columns = ["uuid", "timestamp", "distinct_id", "event", "release", "debug"];
+  const rows = example().map((e, i) => ({ ...e, properties: { ...e.properties, debug: [true, "tRuE", "TRUE", "true", false, "false", null][i] } }));
+  const projected = { columns, results: rows.map(e => columns.map(k => e[k] ?? e.properties[k])) };
+  const { coverage } = report(projected, rows);
+  assert.equal(coverage.skipped, 4);
+  assert.equal(coverage.baseline_skipped, 4);
+  assert.match(exportQuery(), /properties.`debug` AS `debug`/);
+});

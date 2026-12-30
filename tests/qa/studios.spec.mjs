@@ -71,13 +71,12 @@ for (const { id, path } of DRAWERS) {
       await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
       const length = wav(await save("Save clean WAV", /\.wav$/));
       expect(length).toBeCloseTo(await audio.evaluate(a => a.duration), 2);
-      await p.getByText("More options", { exact: true }).click();
       await click("Shorten pauses");
       await expect(button(p, "Shortened")).toHaveAttribute("aria-pressed", "true");
       const shortened = wav(await save("Save shortened WAV", /\.wav$/));
       expect(shortened).toBeLessThan(length - 1);
       await expect.poll(() => audio.evaluate(a => a.duration)).toBeCloseTo(shortened, 2);
-      await click("Undo");
+      await click("Restore pauses");
       await expect(button(p, "Cleaned")).toHaveAttribute("aria-pressed", "true");
     }
     if (id === "add-captions") {
@@ -131,7 +130,7 @@ test("@cutout @craft only a job that takes a moment shows its progress", async (
   await page.evaluate(() => { window.__decodeDelay = 5000; });
   await p.locator('input[type="file"]').setInputFiles(file);
   await expect(cancel).toBeVisible({ timeout: 2000 });
-  await expect(p.locator(".readout")).toContainText("Opening locally");
+  await expect(p.locator(".readout")).toContainText("Opening");
   await cancel.click();
   await expect(p.locator(".readout")).toContainText("Stopped");
   await expect(cancel).toBeHidden();
@@ -160,7 +159,7 @@ test("@transcribe @keyboard Retry, the finished transcript and a blocked TXT dow
   await press("Enter");
   await expect(error).toHaveRole("alert");
   await expect(error).toContainText(/sample/i);
-  await expectFocusRing(button(page, "Retry"));
+  await expectFocusRing(button(page, / again$/));
   await press("Space");
   await expect(result).toBeFocused({ timeout: 90_000 });
   await expect(result).toContainText(/red kite.*ocean/is);
@@ -200,23 +199,20 @@ for (const [id, message] of [
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
     await page.goto("/" + id);
-    const studio = panel(page), retry = button(studio, "Choose another");
+    const studio = panel(page), pick = studio.locator(".pick");
     const press = key => page.keyboard.press(key);
     await button(studio, "Try a sample").focus();
     await press("Shift+Tab");
-    await expectFocusRing(studio.locator(".pick"));
+    await expectFocusRing(pick);
     const picker = page.waitForEvent("filechooser");
     await press("Enter");
     await (await picker).setFiles({ name: "broken.wav", mimeType: "audio/wav", buffer: Buffer.from("incomplete") });
     await expect(studio.locator(".readout")).toContainText(message);
-    await expectFocusRing(retry);
-    await press("Shift+Tab");
-    await expectFocusRing(button(studio, "Try a sample"));
-    await press("Tab");
-    await expectFocusRing(retry);
+    await expect(button(studio, "Choose another")).toBeHidden();
+    await expectFocusRing(pick);
     const replacement = page.waitForEvent("filechooser");
     await press("Enter");
     await (await replacement).setFiles([]);
-    await expectFocusRing(retry);
+    await expectFocusRing(pick);
   });
 }

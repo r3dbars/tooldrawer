@@ -1,6 +1,6 @@
 import { imageGenerator } from "../tools/image-generator-meta.js";
 import { guideLinkText, pageData, renderGuide, renderGuideFacts } from "../guides.js";
-import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
+import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml, inToolAbove } from "../search-pages.js";
 import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, listed } from "../connectors.js";
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
@@ -170,15 +170,15 @@ function renderApp(html, meta, head, guide) {
 // honest notes and real questions below the tool. The app reads the tool from
 // the path (src/search-paths.js), so the tool works exactly as on its own page.
 const SEARCH_CSS = `<style>
-.sp-hero{max-width:var(--page-width,832px);margin:0 auto;padding:clamp(4px,1.5vw,12px) clamp(12px,3vw,24px) clamp(12px,2.4vw,22px);font-family:var(--sans);color:var(--text)}
+.sp-hero{max-width:var(--page-width,832px);margin:0 auto;padding:clamp(4px,1.5vw,12px) 0 clamp(12px,2.4vw,22px);font-family:var(--sans);color:var(--text)}
 .sp-hero h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;font-weight:560;letter-spacing:-.035em;text-wrap:balance}
-.sp-hero p{margin:10px 0 0;max-width:62ch;color:var(--soft);font-size:clamp(15px,1.8vw,17px);line-height:1.45;letter-spacing:-.01em;text-wrap:pretty}
-#search-page{max-width:var(--page-width,832px);margin:8px auto 0;padding:20px clamp(16px,3vw,24px) 28px;color:var(--soft);font:400 15px/1.6 var(--sans)}
+.sp-hero p{margin:10px 0 0;max-width:62ch;color:var(--soft);font-size:16px;line-height:1.45;letter-spacing:-.01em;text-wrap:pretty}
+#search-page{max-width:var(--page-width,832px);margin:8px auto 0;padding:20px 0 28px;color:var(--soft);font:400 16px/1.6 var(--sans)}
 #search-page h2{margin:26px 0 6px;color:var(--text);font-size:18px;line-height:1.3;font-weight:560;letter-spacing:-.02em;text-wrap:balance}
 #search-page>section:first-child>h2{margin-top:0}
-#search-page h3{margin:16px 0 2px;color:var(--text);font-size:15px;line-height:1.4;font-weight:600}
+#search-page h3{margin:16px 0 2px;color:var(--text);font-size:16px;line-height:1.4;font-weight:560}
 #search-page p{margin:0 0 8px;max-width:68ch}
-#search-page dl{margin:12px 0;max-width:68ch;padding:6px 14px;overflow-wrap:anywhere;border:1px solid #1d1e24;border-radius:12px;background:#0f1014;font-size:14px}
+#search-page dl{margin:12px 0;max-width:68ch;overflow-wrap:anywhere;font-size:14px}
 #search-page dl div{display:grid;grid-template-columns:5.4em minmax(0,1fr);gap:10px;padding:7px 0}
 #search-page dl div+div{border-top:1px solid #1d1e24}
 #search-page dt{color:var(--mute);font-weight:500}
@@ -195,16 +195,19 @@ const SEARCH_CSS = `<style>
 @media print{.sp-hero,#search-page{max-width:none}}
 </style>`;
 
+const ANSWER_FIRST_CSS = SEARCH_CSS.replaceAll("#search-page", ":is(#search-page,#search-first)");
+
 const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
 // A command wraps between its parts, never at the hyphens inside an option.
 const codeWords = (code) => escapeHtml(code).replace(/\S+/g, '<span class="word">$&</span>');
 const searchText = (text) => linkedHtml(text, escapeHtml);
+const stepText = (text) => searchText(inToolAbove(text));
 
 function searchSection({ h, p = [], steps, list, code, after }) {
   const items = steps || list;
   const tag = steps ? "ol" : "ul";
   return `<section><h2>${escapeHtml(h)}</h2>${p.map((text) => `<p>${searchText(text)}</p>`).join("")}${
-    items ? `<${tag}>${items.map((text) => `<li>${searchText(text)}</li>`).join("")}</${tag}>` : ""
+    items ? `<${tag}>${items.map((text) => `<li>${stepText(text)}</li>`).join("")}</${tag}>` : ""
   }${code ? `<pre tabindex="0"><code>${codeWords(code)}</code></pre>` : ""}${after ? `<p>${searchText(after)}</p>` : ""}</section>`;
 }
 
@@ -216,9 +219,12 @@ function searchBody(page) {
   const name = escapeHtml(websiteApps[page.tool] || tool.name);
   const faq = page.faq.map(({ q, a }) => `<h3>${escapeHtml(q)}</h3><p>${searchText(a)}</p>`).join("");
   const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(guideLinkText(path))}</a>`).join("");
+  const sections = page.sections.map(searchSection);
+  // The answer goes above the tool when the tool alone cannot give it.
+  const first = page.answerFirst ? `<div id="search-first" data-search-page="${page.tool}">${sections.shift()}</div>\n` : "";
   parts = {
-    hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n`,
-    article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${page.sections.map(searchSection).join("")}
+    hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n${first}`,
+    article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${sections.join("")}
       <section><h2>Questions</h2>${faq}</section>
       <section><h2>Tool details</h2>
         <p><a href="${escapeHtml(tool.path)}" target="_blank" rel="noopener">${name}</a> runs for free on your device. No account needed.</p>
@@ -272,7 +278,7 @@ function searchHead(page, tool, origin) {
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
-${NO_JS_STYLE}${SEARCH_CSS}`;
+${NO_JS_STYLE}${page.answerFirst ? ANSWER_FIRST_CSS : SEARCH_CSS}`;
 }
 
 /** The HTML for a task page, or null when the path is not one. */
@@ -389,20 +395,18 @@ export function renderNotFoundPage(pathname) {
 ${SHELL_HEAD}
 <main class="content" id="main" tabindex="-1">
   <h1>Page not found</h1>
-  <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
+  <p class="lead">${escapeHtml(retired ? retired.message : "The address may be mistyped, or the page may have moved.")} These free tools run in your browser.</p>
   <ul class="tool-rows">${siteTools.map(tool =>
     `<li><a href="${escapeHtml(tool.path)}">${toolIllustration(tool.id)}<span><strong>${escapeHtml(tool.name)}</strong> ${escapeHtml(tool.tagline)}</span></a></li>`).join("")}</ul>${SHELL_AFTER_BODY}`
     .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}
-.content .tool-rows{list-style:none;margin:24px 0 0;padding:0}.tool-rows li{margin:0}.tool-rows a{display:flex;align-items:center;gap:14px;margin-inline:-12px;padding:9px 12px;border-radius:12px;color:var(--mid);text-decoration:none}.tool-rows img{flex:none;width:58px;height:58px;object-fit:contain;background:#17171c;border-radius:10px}.tool-rows strong{display:block}.tool-rows a:hover{background:var(--panel)}</style></head>`);
+.content .tool-rows{list-style:none;margin:24px 0 0;padding:0}.tool-rows li+li{margin:4px 0 0}.tool-rows a{display:flex;align-items:center;gap:14px;margin-inline:-12px;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.45;color:var(--dim);text-decoration:none}.tool-rows img{flex:none;width:52px;height:52px;object-fit:contain;background:#17171c;border-radius:17%;box-shadow:inset 0 1px #34343a,0 2px #303039}.tool-rows strong{display:block;font-size:16px}.tool-rows a:hover{background:var(--panel)}</style></head>`);
 }
 
 function renderCatalogCard(tool) {
   const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
-  const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
+  const meta = [tool.model, tool.size].filter(Boolean).map(text => `<span>${escapeHtml(text)}</span>`).join("");
   return `<div class="card">
-        <div class="card-head">
-          <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
-        </div>
+        <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
         <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id] || tool.name)}</a></h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
         ${tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
@@ -442,12 +446,13 @@ export const renderDocsPage = makeOriginPageRenderer({
   bodyParts: [
     `
     <h1>How ToolDrawer works</h1>
-    <p class="lead">Try <a href="/voice">Text to Speech</a>. Press Play to hear the sample, then paste your own words. Save the take you like as a WAV. No ToolDrawer account or API key.</p>
+    <p class="lead">The tools run on your device. Add them to Claude, ChatGPT or a coding agent, or <a href="/tools">use them on the website</a>. No ToolDrawer account or API key.</p>
     <div class="cta-row">
-      <a class="btn" href="/install#chatgpt">Use in chat</a>
-      <a class="btn secondary" href="/install#terminal">Install CLI</a>
+      <a class="btn key" href="/install#chatgpt">Add to your AI</a>
+      <a class="btn secondary" href="/install#terminal">Use the terminal</a>
     </div>
 
+    <h2>Set it up</h2>
     <details class="topic"><summary id="connect">Connect Claude or ChatGPT</summary>
     <p>If your app asks for a server URL, copy this one. Choose no authentication.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
@@ -464,9 +469,18 @@ export const renderDocsPage = makeOriginPageRenderer({
       <p><strong>Working with private files?</strong> Ask to open the tool first. Choose the file inside the tool. Your chat provider sees what you put in chat. ToolDrawer’s server gets the details your assistant sends to the tool, including any text. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/support#privacy">How sharing works</a></p>
     </div>
     </details>
+    <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
+    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. With Google Chrome installed, it can also cut ums and long pauses from a video, make it vertical or add captions (0.10.0 or later). Version 0.9.0 or later can run the same steps over a whole folder. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.12 or newer.</p>
+    ${DOCS_AGENT_HTML}
+    <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
+    </details>
+    <details class="topic"><summary id="hosted-clients">Connect another app</summary>
+    <p>To open interactive panels in an editor or app, add <code>${escapeHtml(HOSTED_MCP_URL)}</code> with Streamable HTTP and no authentication. Tool calls go to ToolDrawer’s server. Files are still chosen and processed in the panel. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
+    </details>
+    <h2>Look something up</h2>
     <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. Image Upscaler enlarges up to 4×.</p>
+    <p>Ask for a tool by name. The first two calls help your agent find and open one. Image Upscaler enlarges up to 4×.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>
@@ -483,14 +497,6 @@ export const renderDocsPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary>Why the first run takes longer</summary>
     <p>Opening a tool can start its model download. On slow connections or with Data Saver, it waits until you use the tool. Models of 1 GB or more require your permission. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
-    </details>
-    <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
-    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. With Google Chrome installed, it can also cut ums and long pauses from a video, make it vertical or add captions (0.10.0 or later). Version 0.9.0 or later can run the same steps over a whole folder. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.12 or newer.</p>
-    ${DOCS_AGENT_HTML}
-    <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
-    </details>
-    <details class="topic"><summary id="hosted-clients">Connect another app</summary>
-    <p>To open interactive panels in an editor or app, add <code>${escapeHtml(HOSTED_MCP_URL)}</code> with Streamable HTTP and no authentication. Tool calls go to ToolDrawer’s server. Files are still chosen and processed in the panel. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
     </details>
     <details class="topic"><summary id="listings">Registry and listings</summary>
     <p>ToolDrawer is <code>${escapeHtml(registry.name)}</code> in the official MCP Registry. See the <a href="/mcp/server-card">server card</a>, the <a href="${escapeHtml(GLAMA_LISTING_URL)}">Glama listing</a> and the <a href="${escapeHtml(registry.repository.url)}">source on GitHub</a>.</p>
@@ -536,26 +542,26 @@ export const renderProPage = makeOriginPageRenderer({
   pathname: "/pro",
   bodyParts: [
     `<style>
-      .pro-demand{margin-top:34px;padding-top:24px;border-top:1px solid var(--line)}
-      .pro-demand h2{margin-top:0;padding-top:0;border-top:0}
       .pro-picks{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 18px}
-      .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);font:600 .875rem/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+      .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);font:560 14px/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
       .content .pro-pick[aria-pressed="true"]{border-color:var(--blue);background:var(--blue);color:#fff}
       .pro-mark{flex:none;width:14px;height:14px;border-radius:4px;border:1.5px solid var(--dim);display:inline-block;transition:border-color .15s,background .15s}
       .pro-pick[aria-pressed="true"] .pro-mark{border-color:#fff;background:#fff;box-shadow:inset 0 0 0 3px var(--blue)}
       .pro-actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
       .pro-note{margin:0;font-size:13px;line-height:1.5;color:var(--dim);min-height:1.5em;max-width:60ch}
-      .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
       @media (hover:hover){.content .pro-pick:hover{background:var(--hover);border-color:var(--mid);text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:#5266ff;background:#5266ff}}
     </style>
-    <h1>ToolDrawer Pro is paused.</h1>
+    <h1>ToolDrawer Pro is paused</h1>
     <p class="lead">I’m working on the free tools first. Pro would be a paid option for AI models too large to run on your device.</p>
+    <div class="cta-row">
+      <a class="btn key" href="/#drawer">Explore the free tools</a>
+    </div>
 
     <h2 id="free-commitment">What stays free?</h2>
     <p>If a model runs well on your phone or laptop, I want you to run it there for free. You already paid for the hardware.</p>
 
     <h2 id="how-pro-works">Where would my file go?</h2>
-    <p>With Pro, you’d run a larger model on a GPU I rent. The tool would tell you what it needs to send before you choose to upload anything. ToolDrawer would delete the input and result when the job ends.</p>
+    <p>With Pro, you’d run a larger model on a GPU I rent. The tool would tell you what it needs to send before you choose to upload anything. ToolDrawer would delete the input and result when the job ends. <a href="/support#privacy">How the free tools handle files</a></p>
 
     <h2 id="why-open">Why open weights?</h2>
     <p>When someone publishes a model’s weights, I can try running it on a phone. I can make the download smaller and check what that costs in quality. For a speech model, that means listening to the same lines before and after.</p>
@@ -563,7 +569,7 @@ export const renderProPage = makeOriginPageRenderer({
 
     <section class="pro-demand" id="what-next" aria-labelledby="what-next-heading">
       <h2 id="what-next-heading">What would you want here?</h2>
-      <p>Before I rent GPUs for larger models, I want to know which jobs you actually miss in ToolDrawer. Pick any below to start an email draft to me, or write in with your own idea.</p>
+      <p>Before I rent GPUs for larger models, I want to know which jobs you miss. Pick any, or write in with your own idea.</p>
       <div class="pro-picks" role="group" aria-label="Heavy model ideas">
         <a class="pro-pick" data-pro-pick="Voice cloning" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Voice%20cloning&amp;body=I%27d%20use%20ToolDrawer%20for%20Voice%20cloning."><span class="pro-mark" aria-hidden="true"></span>Voice cloning</a>
         <a class="pro-pick" data-pro-pick="Long-form music" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Long-form%20music&amp;body=I%27d%20use%20ToolDrawer%20for%20Long-form%20music."><span class="pro-mark" aria-hidden="true"></span>Long-form music</a>
@@ -577,10 +583,6 @@ export const renderProPage = makeOriginPageRenderer({
       </div>
     </section>
 
-    <div class="cta-row pro-foot-cta">
-      <a class="btn" href="/#drawer">Explore the free tools</a>
-      <a class="btn secondary" href="/support#privacy">How ToolDrawer handles files</a>
-    </div>
     <script>
       (() => {
         const email = document.getElementById("proEmail");
@@ -593,7 +595,6 @@ export const renderProPage = makeOriginPageRenderer({
           if (!chosen.length) {
             email.href = "mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea";
             email.textContent = "Email an idea";
-            email.classList.add("secondary");
             status.textContent = "Nothing is tracked or saved here. Picking above only fills a draft to hello@tooldrawer.app when you click Email.";
             return;
           }
@@ -602,7 +603,6 @@ export const renderProPage = makeOriginPageRenderer({
           const body = "I'd use ToolDrawer for:\\n- " + chosen.join("\\n- ") + "\\n\\nWhat I'd make with it:\\n";
           email.href = "mailto:hello@tooldrawer.app?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
           email.textContent = chosen.length === 1 ? "Email my pick (1)" : "Email my picks (" + chosen.length + ")";
-          email.classList.remove("secondary");
           status.textContent = "Selected: " + list + ". Opens a draft to hello@tooldrawer.app only when you click above.";
         };
         for (const link of links) {
@@ -675,7 +675,7 @@ export const renderSupportPage = makeOriginPageRenderer({
       <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
     </div>
 
-    <details class="topic"><summary>1. Accounts, tracking and diagnostic settings</summary>
+    <details class="topic"><summary>Accounts, tracking and diagnostic settings</summary>
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
     <h3 id="usage">Basic diagnostics (on by default)</h3>
@@ -687,64 +687,90 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or the chat app’s own request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. While a tool runs on the website, a small note in tab storage holds the tool, a random run ID, its step, model and backend, so the next load in that tab can tell a run that stopped unexpectedly from one you closed; it is removed when the run ends. A card uses random IDs that last only as long as the card. When a card’s run starts and ends, its report also carries a random ID that ToolDrawer’s server created for the request that opened the card, so we can tell which request led to which run. That ID is made by our server, holds no text, account or personal details, is kept only in the card’s memory and is never sent when basic diagnostics are off. A card’s run start also says, as one fixed reason, whether it carries that ID or why not, such as no request, an edited request or another tool.</p>
     <label><input id="basic-choice" type="checkbox"> Send basic diagnostics from this browser</label>
     <p id="basic-state" role="status"></p>
-    <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
+    <p>Turning this off stops reports on this page right away. When your browser allows it, ToolDrawer clears the visit ID and saves a plain off setting for this browser. When you turn reporting back on, ToolDrawer updates a counter in this browser. Other tabs use it to discard reports queued before you turned reporting off. The counter is never sent. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
     <h3 id="detailed">Detailed usage (opt-in)</h3>
     <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs), delivery gaps, a storage quota band (under 1 GB, 1 GB, 10 GB or 100 GB and up) and coarse GPU memory-limit bands. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Error reports include the step, error type and code. Error messages stay on your device. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share detailed usage and error reports from this browser</label>
     <p id="usage-state" role="status"></p>
-    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
+    <p>When storage is available, this browser saves your choice and the last active UTC day for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
     <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report leaves out error messages and puts the report on your clipboard. You decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
     <script>
       (() => {
         const key = "td-metrics-v1", off = "td-basic-v1";
         const basic = document.getElementById("basic-choice"), box = document.getElementById("usage-choice");
-        const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
         function unavailable() {
+          window.tdReportsBlocked = true;
           basic.checked = box.checked = false;
           basic.disabled = box.disabled = true;
-          document.getElementById("usage-state").textContent = "Storage unavailable. Reports are off.";
+          document.getElementById("basic-state").textContent = "";
+          document.getElementById("usage-state").textContent =
+            "Reports are off on this page. Your browser couldn’t confirm the change. Other tabs and future visits may still send reports.";
         }
         function show() {
-          box.checked = localStorage.getItem(key) === "on";
-          basic.checked = box.checked || (!signal && localStorage.getItem(off) !== "off");
-          document.getElementById("basic-state").textContent = signal && !box.checked ?
-            "Your browser signals Global Privacy Control or Do Not Track, so basic diagnostics are off." : "";
-        }
-        try { show(); } catch { unavailable(); }
-        basic.disabled ||= signal;
-        // Listeners run before metrics.js syncs, so storage is current when it reads it.
-        basic.onchange = () => {
+          if (window.tdReportsBlocked) return;
           try {
-            if (basic.checked) localStorage.removeItem(off);
-            else {
-              localStorage.setItem(off, "off");
-              localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); localStorage.removeItem("td-debug");
-              sessionStorage.removeItem(key);
-            }
-            show();
+            const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1" || globalThis.doNotTrack === "1";
+            const allowed = localStorage.getItem(off) !== "off";
+            box.checked = allowed && localStorage.getItem(key) === "on";
+            basic.checked = box.checked || (allowed && !signal);
+            basic.disabled = signal && !box.checked;
+            document.getElementById("basic-state").textContent = basic.disabled ?
+              "Your browser signals Global Privacy Control or Do Not Track, so basic diagnostics are off." : "";
           } catch { unavailable(); }
-        };
-        box.onchange = () => {
+        }
+        show();
+        window.addEventListener("storage", show);
+        window.addEventListener("focus", show);
+        window.addEventListener("pageshow", show);
+        document.addEventListener?.("visibilitychange", show);
+        // Verify the choice before metrics.js reads it, including stores that silently ignore writes.
+        basic.onchange = box.onchange = event => {
+          const choice = event.target, checked = choice.checked;
           try {
-            if (box.checked) { localStorage.removeItem(off); localStorage.setItem(key+"-epoch", crypto.randomUUID()); localStorage.setItem(key,"on"); }
-            else { localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
+            // A partial opt-out may have left an older detailed preference behind.
+            if (!checked || choice === basic) {
+              if (choice === basic && !checked) localStorage.setItem(off, "off");
+              localStorage.removeItem(key);
+              localStorage.removeItem(key+"-epoch");
+              localStorage.removeItem("td-report-day");
+              if (choice === basic) localStorage.removeItem("td-debug");
+              sessionStorage.removeItem(key);
+              if (localStorage.getItem(key) !== null || (choice === basic && !checked && localStorage.getItem(off) !== "off")) return unavailable();
+            } else {
+              const epoch = crypto.randomUUID();
+              localStorage.setItem(key+"-epoch", epoch);
+              localStorage.setItem(key,"on");
+              if (localStorage.getItem(key+"-epoch") !== epoch || localStorage.getItem(key) !== "on") return unavailable();
+            }
+            if (checked) {
+              // A suspended tab can resume before it receives the off event.
+              if (localStorage.getItem(off) === "off") {
+                const counter = off + "-generation";
+                const next = Number(localStorage.getItem(counter)) + 1;
+                if (!Number.isSafeInteger(next) || next < 1) return unavailable();
+                localStorage.setItem(counter, String(next));
+                if (localStorage.getItem(counter) !== String(next)) return unavailable();
+              }
+              localStorage.removeItem(off);
+              if (localStorage.getItem(off) !== null) return unavailable();
+            }
             show();
           } catch { unavailable(); }
         };
       })();
     </script>
     </details>
-    <details class="topic"><summary>2. Local processing</summary>
+    <details class="topic"><summary>Local processing</summary>
     <p>ToolDrawer runs its models in your browser or the interactive view inside your chat app. Files you select there and audio you record there stay on your device during processing.</p>
     </details>
-    <details class="topic"><summary>3. Remote MCP requests</summary>
+    <details class="topic"><summary>Remote MCP requests</summary>
     <p>When your assistant calls a tool, it sends the tool name and arguments to <code>`,
     `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
 
     <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, the client family (a recognized name, or only the fact that an unrecognized name was sent, never the name itself), the HTTP library family and protocol version, advertised tools, recognized argument names and types, length ranges for text, lists and objects, bounded intent categories, missing-capability reasons and random identifiers for calls and short-lived connections.</p>
     <p>Basic diagnostics are on by default. When they are on, a card can use a random call ID from ToolDrawer to link the request that opened it to the first run you start. Turning card diagnostics off or editing a Read Aloud draft drops that link. If you turn on detailed reporting before starting Read Aloud, the card can use the ID it held in memory for up to 30 minutes. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
     </details>
-    <details class="topic"><summary id="downloads">4. Model and library downloads</summary>
+    <details class="topic"><summary id="downloads">Model and library downloads</summary>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Remove Fillers &amp; Pauses, Add Captions and Reframe Video get their code from <code>tooldrawer.app</code> and their models from Hugging Face. Remove Fillers &amp; Pauses also gets two small files that prepare the sound from the Python Package Index (<code>files.pythonhosted.org</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text, audio or video is sent to them.</p>
 
     <p>See <a href="/local-model-benchmarks.html">how the models did in our tests</a> or <a href="/local-models.html">search other local models</a>.</p>
@@ -754,35 +780,35 @@ export const renderSupportPage = makeOriginPageRenderer({
 
     <p>Reframe Video uses LR-ASD to work out who is speaking, LeanScene to find cuts, YuNet to find faces, D-FINE Nano to find people and objects and Silero VAD to find speech. Face positions stay on your device and are not used to identify anyone. See its <a href="/licenses/reframe-video.txt">model and library notices</a>. Your browser converts the LR-ASD weights to another file format on your device.</p>
     </details>
-    <details class="topic"><summary>5. Browser cache storage</summary>
+    <details class="topic"><summary>Browser cache storage</summary>
     <p>Your browser can save model files, voice presets and the public sample clip locally. Once a tool’s model is saved, the website also saves its own tool pages and code, so the tool can open without a connection. Your files, text and results are not part of that copy. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
     <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
     </details>
-    <details class="topic"><summary>6. Local-only microphone usage</summary>
+    <details class="topic"><summary>Local-only microphone usage</summary>
     <p>Microphone access is only requested if you explicitly press Record inside Speech to Text. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
     </details>
-    <details class="topic"><summary>7. Sharing results with chat</summary>
-    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too. Your provider’s privacy policy applies to what you share.</p>
+    <details class="topic"><summary>Sharing results with chat</summary>
+    <p>When a chat card asks before saving, choosing <strong>Save</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too. Your provider’s privacy policy applies to what you share.</p>
     </details>
-    <details class="topic"><summary>8. Infrastructure</summary>
+    <details class="topic"><summary>Infrastructure</summary>
     <p>The static web shell and stateless MCP endpoint (<code>`,
     `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. It also times how long the server waits on its file store, its report destinations and its rate limiter, by kind of route and result class. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
     </details>
-    <details class="topic"><summary id="cli">9. Command line and local MCP server</summary>
+    <details class="topic"><summary id="cli">Command line and local MCP server</summary>
     <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. The Image Upscaler model comes from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>), and so do the others in newer versions when our host cannot be reached. Versions with Remove Fillers &amp; Pauses or Reframe Video download their models from Hugging Face, and Remove Fillers &amp; Pauses's two audio preprocessors from PyPI (<code>files.pythonhosted.org</code>). The command runs Chrome in a temporary profile and serves code and models on this computer only. <code>tooldrawer doctor</code> checks the model host and this site’s status page. Newer versions also ask <code>registry.npmjs.org</code> for the latest version number. None of these requests carry your files or text. Version 0.6.0 and earlier also have a YouTube Transcript command, which contacts YouTube only when given a link or video ID.</p>
     <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-31-1</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, the processor architecture, the Node.js and operating system major versions, the step a failed run stopped in, a random ID made fresh each time the package starts so its reports can be grouped, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
     </details>
-    <details class="topic"><summary id="processors">10. Service providers</summary>
+    <details class="topic"><summary id="processors">Service providers</summary>
     <p>ToolDrawer uses these processors to run the service. Each receives only the data described above.</p>
     <ul>
       <li><strong>Cloudflare</strong> hosts the website and MCP server on Workers, serves model files from R2 and counts MCP requests.</li>
       <li><strong>PostHog</strong> stores diagnostics, usage reports and MCP Analytics categories forwarded by ToolDrawer’s server.</li>
       <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server.</li>
     </ul>
-    <p>Model and library hosts in section 4 deliver public files and are not sent your content. Your chat provider handles your conversation under its own policy.</p>
+    <p>The hosts listed under <a href="#downloads">Model and library downloads</a> deliver public files and are not sent your content. Your chat provider handles your conversation under its own policy.</p>
     </details>
-    <details class="topic"><summary id="contact">11. Contact</summary>
+    <details class="topic"><summary id="contact">Contact</summary>
     <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="#help">ToolDrawer support</a>.</p>
     </details>
 
@@ -790,22 +816,22 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p class="lead">Effective date: December 18, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from `,
     `.</p>
 
-    <details class="topic"><summary>1. Open-source license</summary>
+    <details class="topic"><summary>Open-source license</summary>
     <p>ToolDrawer's <a href="${escapeHtml(registry.repository.url)}">source code</a> is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
     </details>
-    <details class="topic"><summary>2. Provided as is</summary>
+    <details class="topic"><summary>Provided as is</summary>
     <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability.</p>
     </details>
-    <details class="topic"><summary>3. Your content and responsibility</summary>
+    <details class="topic"><summary>Your content and responsibility</summary>
     <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load. Text your assistant sends to a tool passes through ToolDrawer’s server as the <a href="#privacy">Privacy Policy</a> describes.</p>
     </details>
-    <details class="topic"><summary>4. Acceptable use</summary>
+    <details class="topic"><summary>Acceptable use</summary>
     <p>Do not abuse the hosted Worker endpoint with automated denial-of-service traffic or use ToolDrawer to violate applicable laws.</p>
     </details>
-    <details class="topic"><summary>5. Limitation of liability</summary>
+    <details class="topic"><summary>Limitation of liability</summary>
     <p>To the maximum extent permitted by law, ToolDrawer and its maintainers are not liable for any direct, indirect, incidental, or consequential damages arising out of your use of, or inability to use, the site, MCP connector, or locally cached models.</p>
     </details>
-    <details class="topic"><summary>6. Changes and contact</summary>
+    <details class="topic"><summary>Changes and contact</summary>
     <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="#help">ToolDrawer support</a>.</p>
     </details>
 

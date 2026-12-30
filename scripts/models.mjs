@@ -6,11 +6,13 @@ import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import models from "../src/tools/model-files.json" with { type: "json" };
 import upscaler from "../src/tools/upscale-model.json" with { type: "json" };
 import { isMirrored } from "../src/tools/delivery-policy.js";
+import ourCopies from "../src/tools/our-copies.json" with { type: "json" };
 import { readArgs } from "./args.mjs";
 import { qaRunHeaders } from "./loop/qa-run.mjs";
 
 const headers = qaRunHeaders();
-// Include any tool-local origins.json entries that explicitly opt into mirroring (`mirror: true`).
+// Include any tool-local origins.json entries that explicitly opt into mirroring (`mirror: true`),
+// and the files that src/tools/our-copies.json says the website may take from us.
 const mirroredOrigins = {};
 for (const dir of await readdir(new URL("../src/tools", import.meta.url), { withFileTypes: true })) {
   if (!dir.isDirectory()) continue;
@@ -18,7 +20,9 @@ for (const dir of await readdir(new URL("../src/tools", import.meta.url), { with
     const text = await readFile(new URL(`../src/tools/${dir.name}/${name}`, import.meta.url), "utf8").catch(() => null);
     if (!text) continue;
     for (const [k, entry] of Object.entries(JSON.parse(text))) {
-      if (isMirrored(entry, false)) mirroredOrigins[`${dir.name}/${k}`] = entry;
+      if (isMirrored(entry, false)) { mirroredOrigins[`${dir.name}/${k}`] = entry; continue; }
+      const copied = Object.entries(entry.files).filter(([, file]) => ourCopies.files.includes(file.sha256));
+      if (copied.length) mirroredOrigins[`${dir.name}/${k}`] = { ...entry, mirror: true, files: Object.fromEntries(copied) };
     }
   }
 }

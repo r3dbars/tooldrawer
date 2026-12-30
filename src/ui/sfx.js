@@ -1,5 +1,6 @@
 import { soundPreference } from "../sound-preference.js";
 import { control } from "./metrics.js";
+import { synth, tone } from "./tones.js";
 let ac = null;
 const EFFECT_GAIN = 10 ** (-2 / 20);
 const cache = new Map();
@@ -11,13 +12,6 @@ function memo(key, make) {
     if (cache.size < 48) cache.set(key, val);
   }
   return val;
-}
-
-function synth(ctx, sec, fill, floor) {
-  const rate = ctx.sampleRate, len = (floor ? Math.floor : Math.ceil)(rate * sec);
-  const buf = ctx.createBuffer(1, len, rate);
-  fill(buf.getChannelData(0), rate, len);
-  return buf;
 }
 
 let connecting = null;
@@ -72,52 +66,26 @@ export function getAudioContext(drawer = false) {
   }
 }
 
-export function tick(soft = false, stillOpen) {
+export function playTone(kind, tune, level) {
+  const ctx = getAudioContext();
+  try {
+    if (ctx) playEffect(ctx, tone(ctx, kind, tune, level), 1);
+  } catch { /* A sound that cannot play never stops the action. */ }
+}
+
+// A quiet tap. The drawer passes a check, since its sound may have to wait for the output.
+export function tick(stillOpen) {
   const a = getAudioContext(!!stillOpen);
   if (!a) return;
   if (stillOpen && connecting) {
     const start = performance.now();
     connecting.then(() => {
       if (ac === a && a.state === "running" && !document.hidden &&
-          performance.now() - start < 200 && stillOpen()) tick(soft);
+          performance.now() - start < 200 && stillOpen()) tick();
     });
     return;
   }
-  try {
-    const t = a.currentTime + 0.002;
-    const src = a.createBufferSource();
-    // Fresh noise on every play, so repeated ticks never sound identical.
-    src.buffer = synth(a, 0.016, (d, _, len) => {
-      for (let i = 0; i < len; i++) {
-        const x = 1 - i / len, x2 = x * x;
-        d[i] = (Math.random() * 2 - 1) * x2 * x2 * x;
-      }
-    }, 1);
-    const bp = a.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.frequency.value = soft ? 2600 : 3400;
-    bp.Q.value = 0.8;
-    const g = a.createGain();
-    g.gain.value = soft ? 0.05 : 0.085;
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(a.destination);
-    src.start(t);
-
-    const o = a.createOscillator();
-    o.type = "sine";
-    o.frequency.setValueAtTime(190, t);
-    o.frequency.exponentialRampToValueAtTime(70, t + 0.045);
-    const og = a.createGain();
-    og.gain.setValueAtTime(soft ? 0.025 : 0.05, t);
-    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
-    o.connect(og);
-    og.connect(a.destination);
-    o.start(t);
-    o.stop(t + 0.07);
-  } catch {
-    // ignore autoplay restriction
-  }
+  playTone("tap");
 }
 
 // Each surface sets its initial preference. Some chat hosts disable storage.
@@ -148,35 +116,36 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     preference.follow(choice => {
       const enabled = choice ?? defaultOn;
       apply(enabled);
-      if (!enabled && ac) fadeEffects(ac);
+      if (!enabled) fadeEffects();
     });
   }
 }
 
 // Voice transport. Keep the switch and key effects independent of speech.
 const activeEffects = new Map();
-function playEffect(ctx, buffer) {
+function playEffect(ctx, buffer, volume) {
   const src = ctx.createBufferSource();
   const gain = ctx.createGain();
   src.buffer = buffer;
-  gain.gain.value = effectVolume * EFFECT_GAIN;
+  gain.gain.value = volume;
   src.connect(gain).connect(ctx.destination);
   src.onended = () => activeEffects.delete(src);
   src.start();
   activeEffects.set(src, gain);
 }
 
-function fadeEffects(ctx) {
+// Also called before the microphone opens: a result sound may still be ringing.
+export function fadeEffects() {
   for (const [src, gain] of activeEffects) {
-    gain.gain.setTargetAtTime(0, ctx.currentTime, .003);
-    src.stop(ctx.currentTime + .015);
+    gain.gain.setTargetAtTime(0, ac.currentTime, .003);
+    src.stop(ac.currentTime + .015);
   }
 }
 
 function powerChime(on) {
   const ctx = getAudioContext();
   if (!ctx) return;
-  fadeEffects(ctx);
+  fadeEffects();
   playEffect(ctx, memo(on ? "p1" : "p0", () => synth(ctx, on ? .46 : .38, (samples, rate, len) => {
     const notes = on ? [392, 587.33, 783.99] : [783.99, 587.33, 392];
     notes.forEach((hz, n) => {
@@ -188,24 +157,10 @@ function powerChime(on) {
         samples[i] += (on ? .095 : .072) * env * (Math.sin(p) + .18 * Math.sin(p * 2.01) * Math.exp(-30 * t)) * Math.min(1, (len - i) / 500);
       }
     });
-  })));
+  })), effectVolume * EFFECT_GAIN);
 }
 
+// Play and file keys (pitch .85) sound at the written pitch, the others above it.
 export function keySound(pitch = 1, release = false, quick = false) {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  // The click is random noise, so each press gets its own buffer.
-  playEffect(ctx, synth(ctx, release ? .10 : .20, (data, rate, len) => {
-    const f = 158 * pitch * (release ? 1.76 : 1), w = 2 * Math.PI * f;
-    const gain = release ? (quick ? .055 : .085) : .19;
-    let noise = 0;
-    for (let i = 0; i < len; i++) {
-      const t = i / rate, p = w * (t + .0018 * (1 - Math.exp(-350 * t)));
-      noise = .63 * noise + .37 * (Math.random() * 2 - 1);
-      const bottom = Math.max(0, t - .058);
-      const impact = release ? 0 : .075 * Math.sin(w * .83 * bottom) * Math.exp(-bottom * 62);
-      const spring = release ? .32 * Math.sin(p * 3.1) * Math.exp(-t * 130) : 0;
-      data[i] = impact + gain * (Math.sin(p) * Math.exp(-t * (release ? 90 : 47)) + .54 * Math.sin(p * 2.27) * Math.exp(-t * 96) + noise * 1.35 * Math.exp(-t * 340) + spring) * Math.min(1, t * 3500);
-    }
-  }));
+  playTone(release ? "release" : "press", pitch / .85, quick ? .65 : 1);
 }

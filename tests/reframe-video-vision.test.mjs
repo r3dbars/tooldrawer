@@ -12,6 +12,7 @@ import { createBlocks, createShotDetector, FEATURES, findTransitions, joinFeatur
 import { createFaceDetector, createPersonObjectDetector, createPlanar, decodeFaces, decodeThings, faceInput, iou, nms, sigmoid, toPlanar } from "../src/tools/reframe-video/detectors.js";
 import { assign, between, cropBoxes, frameRange, people, prominent, stitch, trackShots } from "../src/tools/reframe-video/tracker.js";
 import { calibrate, createSpeakerModel, CROP_SPEC, pieceLength, runSileroVad, runsOf, soundFeatures, speechSpans, TALKSET_CROP } from "../src/tools/reframe-video/asd.js";
+import { createBarFinder } from "../src/tools/reframe-video/bars.js";
 import { createScreenFinder, gridOf, lumaOf, screenContent } from "../src/tools/reframe-video/screen.js";
 import { createAnalysis, createFaceWatch, createLookPlan, describe, lookOf, patternOf, someoneFaceless, threadsFor } from "../src/tools/reframe-video/worker.js";
 import { watchLoads } from "../src/tools/reframe-video/loads.js";
@@ -24,6 +25,48 @@ const range = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 // The same made-up numbers every time.
 const dice = (seed = 1) => () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const pixels = (n, roll) => Uint8ClampedArray.from({ length: 4 * n }, () => 256 * roll());
+
+// ---- Black bars ----
+
+// Pictures of 640x360, each painted by light(x, y, picture), from 0 to 255.
+const activeOf = (pictures, light, video = { width: 1280, height: 720 }) => {
+  const bars = createBarFinder();
+  for (let n = 0; n < pictures; n++) {
+    const rgba = new Uint8ClampedArray(640 * 360 * 4);
+    for (let y = 0, p = 0; y < 360; y++) for (let x = 0; x < 640; x++, p += 4) rgba.fill(light(x, y, n), p, p + 3);
+    bars.push(rgba, 640, 360);
+  }
+  return bars.active(video);
+};
+const within = (v, a, b) => v >= a && v < b;
+// A lit picture between bars that carry the noise a saved video has.
+const film = (x, y, n) => within(y, 40, 320) ? 60 + (x + y + n) % 100 : (x * 7 + y + n) % 12;
+
+test("black bars on two opposite sides are left out, and nothing of the picture is", () => {
+  assert.deepEqual(activeOf(3, film), { x: 0, y: 82, w: 1280, h: 556 });
+  assert.deepEqual(activeOf(3, (x, y) => within(x, 80, 560) ? 120 : 0), { x: 162, y: 0, w: 956, h: 720 });
+  assert.deepEqual(activeOf(3, (x, y) => within(x, 80, 560) && within(y, 30, 330) ? 120 : 0), { x: 162, y: 62, w: 956, h: 596 });
+  // A fade to black, and a small logo in a bar.
+  assert.deepEqual(activeOf(3, (x, y, n) => n === 1 ? 0 : film(x, y, n)), { x: 0, y: 82, w: 1280, h: 556 });
+  assert.deepEqual(activeOf(2, (x, y, n) => within(x, 540, 610) && within(y, 335, 341) ? 220 : film(x, y, n)), { x: 0, y: 82, w: 1280, h: 556 });
+  // Two people in a call, whose tiles end a line or two apart.
+  assert.deepEqual(activeOf(2, (x, y) => within(x, 45, 280) && within(y, 90, 266) || within(x, 320, 635) && within(y, 91, 269) ? 140 : 0, { width: 640, height: 360 }),
+    { x: 0, y: 92, w: 640, h: 173 });
+});
+
+test("a dark scene is not a bar", () => {
+  const none = (light, pictures = 2) => assert.equal(activeOf(pictures, light), null);
+  none(() => 0);
+  none(() => 90);
+  none((x, y) => within(y, 60, 360) ? 90 : 0); // One side only.
+  none((x, y) => within(y, 3, 357) ? 90 : 0); // A line or two at the edge.
+  none((x, y) => 200 * Math.exp(-((x - 320) ** 2 + (y - 180) ** 2) / 9000)); // One person in a spotlight.
+  none((x, y) => Math.max(0, 120 * Math.sin(Math.PI * y / 360) - 40)); // Night, darker toward the top and the bottom.
+  none((x, y) => within(x, 260, 380) && within(y, 100, 200) ? 150 : 0); // A lit window in the dark.
+  // Bars in part of the video only, or with subtitles in them.
+  none((x, y, n) => n === 29 ? 90 : film(x, y, n), 30);
+  none((x, y, n) => n === 1 && within(x, 150, 490) && within(y, 330, 345) ? 230 : film(x, y, n));
+});
 
 // ---- Sound features ----
 

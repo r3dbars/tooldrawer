@@ -21,7 +21,7 @@ registerHooks({
       export class Input {
         async getPrimaryAudioTrack() {
           return { computeDuration: async () => source().pcm.length / 48000, getFirstTimestamp: async () => 0,
-            getCodec: async () => "pcm-s16", canDecode: async () => true };
+            getNumberOfChannels: async () => source().right ? 2 : 1, getCodec: async () => "pcm-s16", canDecode: async () => true };
         }
         dispose() { source().disposed = true; }
       }
@@ -45,6 +45,7 @@ registerHooks({
 });
 const { longClean } = await import("../src/tools/long-clean.js");
 const { keepVoice } = await import("../src/tools/voice-mix.js");
+const { MAX_FILE_MB } = await import("../src/tools/limits.js");
 
 // RNNoise's two frames of delay, with a gain in place of the model.
 function model(log) {
@@ -74,6 +75,8 @@ function model(log) {
 const signal = syntheticRecording(i =>
   0.3 * Math.sin(i / 19) * Math.sin(i / 5000) + 0.1 * Math.sin(2 * Math.PI * 60 * i / 48000));
 const recording = seconds => signal(Math.round(48000 * seconds));
+// Somebody else, for the other side.
+const guest = syntheticRecording(i => 0.2 * Math.sin(i / 31) * Math.cos(i / 7000));
 const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
 function start(pcm, extra = {}) {
@@ -81,9 +84,14 @@ function start(pcm, extra = {}) {
   const denoiser = model(log), progress = [];
   const ctx = { signal: controller.signal, status(_, fraction) { controller.signal.throwIfAborted(); progress.push(fraction); } };
   const file = extra.file ?? new File([new Uint8Array(8)], "fictional-lecture.wav");
-  const done = longClean(ctx, file, denoiser, 7200, nextTask, null, () => 1);
+  const done = longClean(ctx, file, denoiser, 7200, nextTask, null, () => 1, extra.decoded);
   return { log, controller, source, denoiser, progress, done };
 }
+const both = (left, right) => Float32Array.from({ length: left.length * 2 }, (_, i) => (i % 2 ? right : left)[i >> 1]);
+const sideOf = (bytes, c) => {
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2);
+  return Buffer.from(Int16Array.from({ length: pcm.length / 2 }, (_, i) => pcm[2 * i + c]).buffer);
+};
 const samples = async file => Buffer.from(await file.slice(44).arrayBuffer());
 
 test("streaming checks WAV length past large metadata without loading the entire file", async () => {
@@ -134,14 +142,123 @@ test("streamed cleanup rescues only mic pairs that cancel for the entire recordi
   }
   right[right.length - 1] = 0.8;
   const distinct = await start(pcm, { right }).done;
-  const mixed = pcm.map((v, i) => (v + right[i]) / 2);
-  assert.ok((await samples(distinct.original.file)).equals(pcm16(mixed)), "a late difference keeps the original stereo mix");
-  const normal = start(pcm, { right: pcm });
+  assert.ok((await samples(distinct.original.file)).equals(pcm16(both(pcm, right))), "one different sample makes it stereo");
+  const normal = start(pcm, { right: pcm.map(v => v / 2) });
   await normal.done;
-  assert.equal(normal.log.filter(([phase]) => phase === "decoded").length, Math.ceil(pcm.length / normal.source.packet), "ordinary stereo is decoded once");
+  const extra = normal.log.filter(([phase]) => phase === "decoded").length - Math.ceil(pcm.length / normal.source.packet);
+  assert.ok(extra > 0 && extra <= 5, "ordinary stereo is read again only up to its first words, not " + extra + " packets");
 });
 
-test("a quiet lead-in cannot hide a reversed mic pair or qualify as speech on its own", async () => {
+test("stereo stays stereo: each side at full strength, in its own place and on the same clock", async () => {
+  const left = recording(67.3), right = guest(left.length), hiss = left.map((_, i) => 0.001 * Math.sin(i * i));
+  const alone = async pcm => samples((await start(pcm).done).clean.file);
+  for (const [name, l, r] of [["two people", left, right], ["voice on the left", left, hiss], ["voice on the right", hiss, left]]) {
+    const run = start(l, { right: r }), { clean, original } = await run.done;
+    const header = Buffer.from(await clean.file.slice(0, 44).arrayBuffer());
+    assert.deepEqual([header.readUInt16LE(22), header.readUInt32LE(28), header.readUInt16LE(32)], [2, 192000, 4], name);
+    assert.equal(clean.seconds, left.length / 48000);
+    assert.ok((await samples(original.file)).equals(pcm16(both(l, r))), name + ": Original is the recording");
+    // Each side comes out exactly as it does when it is cleaned as a recording of its own.
+    const out = await samples(clean.file);
+    for (const [c, side] of [l, r].entries()) assert.ok(sideOf(out, c).equals(await alone(side)), `${name}: side ${c}`);
+    assert.equal(run.denoiser.states, 0);
+    assert.ok(run.source.closed && run.source.disposed);
+    assert.ok(run.progress.every((v, i) => !i || v >= run.progress[i - 1]), "progress never steps back");
+  }
+});
+
+test("the same sound on both sides is cleaned once, and a second side that starts late lines up", async () => {
+  // One after the other: the decoder here plays the recording started last, and ends it for both.
+  const left = recording(50), once = start(left), one = await once.done;
+  const twice = start(left, { right: left.slice() }), two = await twice.done;
+  assert.ok((await samples(two.clean.file)).equals(await samples(one.clean.file)));
+  assert.equal(two.clean.channels, 1);
+  const cleaned = log => log.filter(([phase]) => phase === "cleaned").length;
+  assert.equal(cleaned(twice.log), cleaned(once.log), "no second pass through the model");
+
+  // The guest's microphone opens in the third block.
+  const right = left.slice();
+  right.set(guest(48000 * 5), 48000 * 42);
+  const late = await start(left, { right }).done;
+  assert.ok((await samples(late.original.file)).equals(pcm16(both(left, right))));
+  const out = await samples(late.clean.file), wanted = await samples((await start(right).done).clean.file);
+  assert.ok(sideOf(out, 0).equals(await samples(one.clean.file)));
+  assert.ok(sideOf(out, 1).equals(wanted));
+});
+
+test("a short stereo recording already in memory gives the same file", async () => {
+  const left = recording(23.4), right = guest(left.length);
+  const decoded = { length: left.length, numberOfChannels: 2, getChannelData: c => c ? right : left };
+  const stored = await start(left, { right, decoded }).done, streamed = await start(left, { right }).done;
+  for (const key of ["original", "clean"]) {
+    assert.ok((await samples(stored[key].file)).equals(await samples(streamed[key].file)), key);
+  }
+});
+
+// Talk with a pause of three seconds that crosses a block edge, and one on the left side only.
+const talk = () => {
+  const left = recording(50), right = guest(left.length);
+  for (const side of [left, right]) side.fill(0, 48000 * 18, 48000 * 21);
+  left.fill(0, 48000 * 30, 48000 * 34);
+  return { left, right };
+};
+test("Shorten pauses works on a stored recording and cuts both sides at the same instants", async () => {
+  const { left, right } = talk(), go = new AbortController().signal;
+  for (const sides of [[left], [left, right]]) {
+    const stored = await start(left, { right: sides[1] }).done;
+    const { cuts, removedSeconds, audio } = await stored.shorten(go);
+    // In mono both gaps are quiet. In stereo somebody talks through the second one.
+    assert.equal(cuts, sides.length === 1 ? 2 : 1);
+    const { file, seconds, channels } = stored.shortened;
+    assert.equal(channels, sides.length);
+    assert.ok(Math.abs(seconds + removedSeconds - 50) < 1e-9);
+    assert.equal(file.size, 44 + Math.round(seconds * 48000) * 2 * channels);
+    assert.ok(Math.abs(audio.length - seconds * 10) <= 1, "one bar for every tenth of a second");
+    const whole = await samples(stored.clean.file), got = await samples(file);
+    const byte = second => Math.round(second * 48000) * 2 * channels;
+    let moved = 0;
+    // Every stretch of talk is the stored one, both sides together, and only its start moves.
+    for (const [from, to, gap] of channels === 1 ? [[0, 18, 0], [21, 30, 3], [34, 50, 4]] : [[0, 18, 0], [21, 50, 3]]) {
+      const at = got.indexOf(whole.subarray(byte(from), byte(from + 0.5)));
+      const earlier = byte(from) - at - moved;
+      assert.ok(at >= 0 && got.subarray(at, at + byte(to - from)).equals(whole.subarray(byte(from), byte(to))), `${from} s in ${channels}`);
+      // A pause keeps 0.45 seconds. The voice fades into it for a few hundredths more.
+      assert.ok(gap ? Math.abs(earlier - byte(gap - 0.45)) < byte(0.1) : earlier === 0, `${earlier} bytes earlier`);
+      moved += earlier;
+    }
+    assert.equal(whole.length - got.length, moved);
+  }
+  // Hiss that comes and goes on an empty side hides no pause in the voice on the other one.
+  const hiss = left.map((_, i) => (i % 48000 < 4800 ? 0.0024 : 0.0004) * Math.sin(i * i));
+  for (const right of [hiss, null]) {
+    const stored = await start(right ? left : hiss, { right: right ?? left }).done;
+    assert.equal((await stored.shorten(go)).cuts, 2, right ? "voice on the left" : "voice on the right");
+    assert.equal(stored.shortened.channels, 2);
+  }
+  const steady = await start(recording(25)).done;
+  assert.deepEqual(await steady.shorten(go), { cuts: 0 });
+  const stopped = await start(left).done;
+  await assert.rejects(stopped.shorten(AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(stopped.shortened, undefined);
+});
+
+test("Speech to Text gets a one-sided voice at its full level, and stereo as one channel once it would pass the limit", async () => {
+  const pcm = recording(22.3), hiss = pcm.map((_, i) => 0.001 * Math.sin(i * i));
+  for (const [right, wanted] of [[hiss, pcm], [guest(pcm.length), null]]) {
+    const stored = await start(pcm, { right }).done;
+    if (!wanted) assert.equal(await stored.speech("clean"), stored.clean.file);
+    if (!wanted) Object.defineProperty(stored.original.file, "size", { value: MAX_FILE_MB * 2 ** 20 + 1 });
+    const one = await stored.speech("original");
+    const got = await samples(one), mixed = wanted ? pcm16(wanted) : pcm16(pcm.map((v, i) => (v + right[i]) / 2));
+    assert.equal(Buffer.from(await one.slice(0, 44).arrayBuffer()).readUInt16LE(22), 1);
+    assert.equal(got.length, mixed.length);
+    let most = 0;
+    for (let i = 0; i < got.length; i += 2) most = Math.max(most, Math.abs(got.readInt16LE(i) - mixed.readInt16LE(i)));
+    assert.ok(most <= 1, wanted ? "the voice keeps its level" : "both people are heard");
+  }
+});
+
+test("a quiet lead-in cannot hide a reversed mic pair or count as sound on its own", async () => {
   const pcm = recording(1);
   pcm.fill(4 / 32768, 0, 8192);
   const reversed = () => start(pcm, { right: pcm.map(v => -v) }).done;
@@ -149,8 +266,9 @@ test("a quiet lead-in cannot hide a reversed mic pair or qualify as speech on it
   assert.ok((await samples(dialogue.original.file)).equals(pcm16(pcm)));
   pcm.fill(4 / 32768);
   const noise = await reversed();
-  assert.ok((await samples(noise.original.file)).every(b => b === 0));
   assert.ok(noise.silent);
+  // Too quiet to tell which way a cable is wired, so Original keeps both sides as they were.
+  assert.ok((await samples(noise.original.file)).equals(pcm16(both(pcm, pcm.map(v => -v)))));
 });
 
 test("Cancel during the polarity scan stops decoding before cleanup starts", async () => {

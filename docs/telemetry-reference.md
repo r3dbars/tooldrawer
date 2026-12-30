@@ -500,7 +500,7 @@ How to read them:
 * A run with `run_closed` and no `run_finished` was left by the person, or by a reload they started.
 * A run with `run_interrupted` was cut off without `pagehide`. `action = 'reload'` is the closest observable sign of a memory kill: Safari and Chrome reload a tab that crashed when the person returns to it. `hidden = true` means it died in the background.
 * A run with neither stays unknown: the tab was closed after it crashed, the visit ID expired (30 minutes) or the run was in a chat card.
-* The stage starts at `work`. Model loads move it to `load`, `ready` or `first_infer` to `infer`, and the first value to `output`, only forward.
+* The stage starts at `work`. Model loads move it to `load`, `ready` or `first_infer` to `infer`, and the first value to `output`, only forward. A run that fails, times out or is cancelled while opening input can report `read` or `decode` on `td_run_finished` only.
 * Chat cards send `run_hidden` and `run_closed` but never `run_interrupted`, because cards write nothing to web storage. A website page whose storage is blocked or partitioned sends the marks and silently skips the note.
 * On a card, `run_hidden` followed by nothing is the closest sign that the host app or the system killed it: a card cannot leave a note for a later load. A card killed while visible leaves only `run_started`.
 
@@ -583,7 +583,7 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | Integrity and parsing | `hash_mismatch`, `size_mismatch`, `truncated`, `bad_format`, `decompress_failed`, `parse_failed` |
 | Storage | `quota_exceeded`, `quota_unknown`, `cache_unavailable`, `opfs_unavailable`, `idb_failed`, `storage_blocked` |
 | Compute | `wasm_compile`, `wasm_memory`, `wasm_unsupported`, `simd_unsupported`, `threads_unsupported`, `webgpu_unavailable`, `webgpu_no_adapter`, `webgpu_device_lost`, `webgpu_oom`, `webgpu_validation`, `webgl_unavailable`, `webgl_context_lost`, `shader_compile`, `out_of_memory`, `worker_failed`, `worker_crashed`, `session_failed`, `inference_failed` |
-| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed`, `canvas_lost` (the browser dropped a 2D canvas, as when its graphics process crashes) |
+| Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `media_failed`, `canvas_lost` (the browser dropped a 2D canvas, as when its graphics process crashes) |
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |
 | Generic | `cancelled`, `busy`, `empty_input`, `too_large`, `permission_denied`, `security_error`, `not_supported`, `invalid_state`, `unknown` |
 | Local package | `invalid_input` |
@@ -653,14 +653,14 @@ When a local model fails to load, the shared engine picks the message from the f
 
 | Codes | Message |
 | --- | --- |
-| `fetch_failed`, `offline`, `timeout`, `stalled`, `connection_reset`, `dns_failed`, `tls_failed`, `http_408`, `http_429`, `http_5xx` and the listed 5xx codes | "Could not download the local model. Check your connection and try again." |
+| `fetch_failed`, `offline`, `timeout`, `stalled`, `connection_reset`, `dns_failed`, `tls_failed`, `http_408`, `http_429`, `http_5xx` and the listed 5xx codes | "The model couldn’t download. Check your connection and try again." |
 | `truncated` | "The model download was interrupted. Check your connection and try again." |
 | Other `http_4*` | "The model server refused the download. Try again later." |
-| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This view blocked the model download. Open the tool in your browser." |
-| `module_load_failed` | "Could not load the model code. Retry or open the tool in your browser." |
+| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This chat blocked the model download. Open the tool in your browser." |
+| `module_load_failed` | "Part of the model couldn’t load. Try again, or open the tool in your browser." |
 | `hash_mismatch`, `size_mismatch` | "The model download was damaged. Try again." |
 | Storage quota | "There isn’t enough browser storage for the model. Free up space and try again." No code. |
-| Anything else | "The local model stopped. Retry or open the tool in your browser." Code shown unless `unknown`. |
+| Anything else | "The model stopped. Try again, or open the tool in your browser." Code shown unless `unknown`. |
 
 Frame errors and stall messages keep their own wording with no code. Retry and GPU-to-CPU decisions still use the older broad network check, so behavior did not change.
 

@@ -17,6 +17,7 @@ export {
   SPEAKER_PALETTE,
   alignTranscript,
   applySpeakerEdits,
+  attachToCorrected,
   attachTranscript,
   parseTranscript,
   splitTranscriptAtTurns,
@@ -191,6 +192,54 @@ export function computeMelChunk(preemphWin, nFrames, validFrames = nFrames) {
   return out;
 }
 
+// In a recording with no room sound at all the model often takes two voices for one.
+// So it hears speech over a faint, fixed room tone, 44 dB below the voices.
+// Only the model hears it. What is played and saved never has it.
+const ROOM_TONE_POWER = 10 ** (-44 / 10);
+const ROOM_TONE_LENGTH = 65521;
+const LEVEL_STEP = 320; // 20 ms
+let roomTone = null;
+
+function getRoomTone() {
+  if (roomTone) return roomTone;
+  const tone = new Float32Array(ROOM_TONE_LENGTH);
+  let seed = 12345;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const hiss = Float32Array.from(tone, () => random() + random() + random() + random() + random() + random() - 3);
+  // Twice round, so the end runs into the start.
+  let low = 0;
+  let power = 0;
+  for (let i = 0; i < 2 * ROOM_TONE_LENGTH; i++) {
+    low = low * 0.9753 + hiss[i % ROOM_TONE_LENGTH];
+    if (i >= ROOM_TONE_LENGTH) {
+      tone[i - ROOM_TONE_LENGTH] = low;
+      power += low * low;
+    }
+  }
+  const scale = Math.sqrt(ROOM_TONE_LENGTH / power);
+  for (let i = 0; i < ROOM_TONE_LENGTH; i++) tone[i] *= scale;
+  return (roomTone = tone);
+}
+
+/** The samples as the model hears them. A recording with its own room sound, or no sound, comes back as it is. */
+function withRoomTone(state, samples, hist) {
+  const levels = [];
+  for (let i = hist; i + LEVEL_STEP <= samples.length; i += LEVEL_STEP) {
+    let sum = 0;
+    for (let j = i; j < i + LEVEL_STEP; j++) sum += samples[j] * samples[j];
+    levels.push(sum / LEVEL_STEP);
+  }
+  if (!levels.length) return samples;
+  levels.sort((a, b) => a - b);
+  state.voice = Math.max(state.voice ?? 0, levels[Math.floor(levels.length * 0.9)]);
+  const missing = state.voice * ROOM_TONE_POWER - levels[Math.floor(levels.length * 0.1)];
+  if (!(missing > 0)) return samples;
+  const tone = getRoomTone();
+  const gain = Math.sqrt(missing);
+  const from = (state.heard ?? 0) - hist + ROOM_TONE_LENGTH;
+  return Float32Array.from(samples, (value, i) => value + gain * tone[(from + i) % ROOM_TONE_LENGTH]);
+}
+
 /**
  * Create a fresh streaming AOSC + FIFO speaker cache state.
  */
@@ -199,6 +248,8 @@ export function createDiarizerState(profile = LONG_PROFILE) {
     context: new Float32Array(0),
     cached: 0,
     saved: [],
+    heard: 0, // samples stepped through so far
+    voice: 0, // loudest speech so far, as power
     profile,
   };
 }
@@ -332,7 +383,7 @@ export async function stepChunk(state, pcm, offset, runModel) {
 
   const hist = Math.min(offset, HISTORY_SAMPLES);
   const slice = pcm.subarray(offset - hist, offset + avail);
-  const win = prepareWindow(slice, Math.floor(hist / HOP), frames);
+  const win = prepareWindow(withRoomTone(state, slice, hist), Math.floor(hist / HOP), frames);
   const ctxLen = state.context.length / HIDDEN_DIM;
 
   const inputFeatures = computeMelChunk(win, frames, valid);
@@ -370,6 +421,7 @@ export async function stepChunk(state, pcm, offset, runModel) {
   }
 
   const nextOffset = offset + commit * HOP;
+  state.heard = (state.heard ?? 0) + commit * HOP;
   return {
     nextOffset,
     commit,

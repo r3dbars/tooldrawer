@@ -80,8 +80,8 @@ test("manifest pins both compact Kokoro objects and their decoded hashes", () =>
 test("visible Kokoro sizes match what the compact downloads transfer", () => {
   const mb = file => Math.round(file.compact.bytes / 1e6);
   const voice = readFileSync(new URL("../src/tools/voice.js", import.meta.url), "utf8");
-  assert.match(voice, new RegExp(`<option value="fast">WebGPU · ${mb(fp)} MB</option>`));
-  assert.match(voice, new RegExp(`<option value="small">CPU · ${mb(q8)} MB</option>`));
+  assert.match(voice, new RegExp(`<option value="fast">Graphics chip, ${mb(fp)} MB</option>`));
+  assert.match(voice, new RegExp(`<option value="small">Processor, ${mb(q8)} MB</option>`));
   // The registry and the catalog read this constant (tests/tool-facts.test.mjs).
   assert.equal(DOWNLOAD_SIZE.voice, `${mb(fp)}–${mb(q8)} MB`);
 });

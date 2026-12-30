@@ -1,9 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MANIFEST_NAME, runBatch } from "./core/batch.mjs";
 import { batchError, serializeError } from "./core/errors.mjs";
 import { localPath } from "./core/io.mjs";
 import { withoutBytes } from "./core/receipt.mjs";
+
+// A manifest path can be reused. A link must identify just one result list.
+function forgetList(indexes, manifestUri) {
+  for (const [uri, entry] of indexes) {
+    if (entry.manifestUri === manifestUri) indexes.delete(uri);
+  }
+}
 
 export async function runBatchCall(args, { jobs, batchIndexes, signal, onProgress }) {
   if (args.dryRun) {
@@ -19,7 +27,7 @@ export async function runBatchCall(args, { jobs, batchIndexes, signal, onProgres
       // Each step announces itself before it can replace an unfinished
       // result. A stopped job may never send a new index. A refused
       // plan starts no steps and leaves the previous list valid.
-      if (event.batch) batchIndexes.delete(uri);
+      if (event.batch) forgetList(batchIndexes, uri);
       onProgress(event);
     },
   });
@@ -35,15 +43,16 @@ function batchReply({ ok, total, succeeded, failed, skipped, pending, manifestPa
   });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
-    const uri = pathToFileURL(resolve(manifestPath)).href;
+    const manifestUri = pathToFileURL(resolve(manifestPath)).href;
+    const uri = outputIndex ? `tooldrawer://batch/${randomUUID()}` : manifestUri;
     // Only this session can read its last four result lists.
-    indexes.delete(uri);
+    forgetList(indexes, manifestUri);
     if (outputIndex) {
       if (indexes.size >= 4) indexes.delete(indexes.keys().next().value);
-      indexes.set(uri, outputIndex);
+      indexes.set(uri, { manifestUri, text: outputIndex });
     }
     const description = outputIndex
-      ? "Read this resource for saved output paths, sizes and hashes. The full manifest is on disk."
+      ? "Read this resource for saved output paths. Verify sizes and hashes before reuse. The full manifest is on disk."
       : "This result list is too large for MCP. Read the manifest on disk.";
     content.push({ type: "resource_link", uri, name: basename(manifestPath), mimeType: "application/json", description });
   }

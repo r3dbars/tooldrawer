@@ -49,6 +49,6 @@ ${end('reframe', 'Turns a wide video into a tall one and stays with whoever is t
 <i class="lie stamp" aria-hidden="true"></i>
 </div>
 <p class="lead tag"><span>Now it fits a phone.</span><span>Ready to post.</span><span>That one’s asleep.</span></p>
-${end('captions', 'Puts every word on the video as you say it.', play('Play it'))}
+${end('captions', 'Puts every word on the video as you say it.', play('Play the clip'))}
 </div>
 </div></section>`;

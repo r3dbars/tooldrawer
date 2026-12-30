@@ -73,23 +73,27 @@ export function createMusicRunner({ runtime, fetchAsset, post }) {
     if (!sessionPromise) {
       sessionPromise = (async () => {
         let downloading = false;
+        const report = (fraction) => {
+          post({
+            type: "progress",
+            stage: "download",
+            fraction,
+            downloading,
+            received: Math.round(fraction * REMOVE_MUSIC_TOTAL_BYTES),
+            total: REMOVE_MUSIC_TOTAL_BYTES,
+          });
+        };
         const bytes = await tagStage(
           "model_fetch",
           fetchAsset(
             "scnet.onnx",
             signal,
-            (fraction) => {
-              post({
-                type: "progress",
-                stage: "download",
-                fraction,
-                downloading,
-                received: Math.round(fraction * REMOVE_MUSIC_TOTAL_BYTES),
-                total: REMOVE_MUSIC_TOTAL_BYTES,
-              });
-            },
+            report,
             (info) => {
-              if (info?.stage === "cache_miss") downloading = true;
+              if (info?.stage !== "cache_miss" || downloading) return;
+              // Say so now. The first bytes can take a while.
+              downloading = true;
+              report(0);
             },
           ),
         );

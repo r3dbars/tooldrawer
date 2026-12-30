@@ -93,14 +93,14 @@ async function measureLayoutAndTargets(root, selector, { maxWidth, minTarget = M
     const targets = [...node.querySelectorAll(opts.selector)].filter((el) => {
       if (el.hidden || el.closest("[hidden]")) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && el.checkVisibility?.() !== false;
+      return r.width > 0 && r.height > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
     });
     if (!targets.length) issues.push("no visible controls matched " + opts.selector);
 
     const peers = [...document.querySelectorAll("button, a[href], input, select, textarea, summary")].filter((el) => {
       if (el.hidden || el.closest("[hidden]")) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && el.checkVisibility?.() !== false;
+      return r.width > 0 && r.height > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
     });
 
     const measured = [];
@@ -172,7 +172,7 @@ async function inspectPngPixels(page, bytes) {
       const i = (Math.round(y) * width + Math.round(x)) * 4;
       return [data[i], data[i + 1], data[i + 2], data[i + 3]];
     };
-    let clear = 0, solid = 0, outside = 0, faint = 0, full = 0, near = 0, lowEdge = 0, highEdge = 0;
+    let clear = 0, solid = 0, outside = 0, faint = 0, full = 0, near = 0, soft = 0, pale = 0;
     for (let i = 3; i < data.length; i += 4) {
       const a = data[i];
       if (a === 0) clear++;
@@ -180,8 +180,8 @@ async function inspectPngPixels(page, bytes) {
       if (a > 0 && a < 5) faint++;
       if (a > 250 && a < 255) near++;
       if (a === 255) full++;
-      if (a >= 5 && a < 30) lowEdge++;
-      if (a > 200 && a <= 250) highEdge++;
+      if (a >= 30 && a <= 200) soft++;
+      if (a > 200 && a <= 250) pale++;
       const x = (i >> 2) % width;
       if (Math.abs(x - width / 2) > height / 2 && a > 32) outside++;
     }
@@ -195,8 +195,8 @@ async function inspectPngPixels(page, bytes) {
       faint,
       full,
       near,
-      lowEdge,
-      highEdge,
+      soft,
+      pale,
       blue: pixelAt(200, 24),
       edge: pixelAt(17, 65),
       topLeft: pixelAt(4, 4),
@@ -230,8 +230,9 @@ function assertDaisyCutoutQuality(header, stats) {
   expect(stats.faint, "faint background alpha artifacts (1..4)").toBe(0);
   expect(stats.near, "nearly opaque alpha artifacts (251..254)").toBe(0);
   expect(stats.full, "fully opaque daisy pixels").toBeGreaterThan(stats.total * 0.15);
-  expect(stats.lowEdge, "soft edge alpha pixels (5..29)").toBeGreaterThan(stats.total * 0.0005);
-  expect(stats.highEdge, "soft edge alpha pixels (201..250)").toBeGreaterThan(stats.total * 0.0005);
+  // A drawing on one flat color: smooth edges, and petals you cannot see through.
+  expect(stats.soft, "smooth edge alpha pixels (30..200)").toBeGreaterThan(stats.total * 0.0005);
+  expect(stats.pale, "faded petal pixels (201..250)").toBeLessThan(stats.total * 0.0005);
 }
 
 // Local-only telemetry sink for simulated cards so no audit traffic leaves loopback.
@@ -304,7 +305,7 @@ async function openMobileCard(page, request, { safeAreaInsets = CLEAR_INSETS, al
   async function saveViaHost(button, suffix) {
     const before = await page.evaluate(() => window.cardState.saves.length);
     await button.tap();
-    await app.getByRole("button", { name: "Save via chat app" }).tap();
+    await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).tap();
     await expect.poll(() => page.evaluate(() => window.cardState.saves.length), { timeout: 60_000 }).toBe(before + 1);
     const file = await page.evaluate((idx) => window.cardState.saves[idx], before);
     expect(file.uri.toLowerCase()).toMatch(suffix);
@@ -460,7 +461,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
 
     // 1. Empty file is rejected plainly with intake intact.
     await input.setInputFiles({ name: "empty.png", mimeType: "image/png", buffer: Buffer.alloc(0) });
-    await expect(status).toContainText("Empty file. Choose another copy.");
+    await expect(status).toContainText("This file is empty. Choose another copy.");
     await expect(studio.locator(".pick")).toBeVisible();
     const emptyLayout = await measureLayoutAndTargets(main, ".studio .intake button.pick, .studio .intake button.example", {
       maxWidth: 320,
@@ -472,8 +473,8 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await input.setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not a valid png") });
     await expect(status).toContainText("Could not open ");
     await expect(btn("Save transparent PNG")).toBeHidden();
-    await expect(btn("Choose another")).toBeVisible();
-    await expect(btn("Choose another")).toBeEnabled();
+    await expect(btn("Choose another")).toBeHidden();
+    await expect(studio.locator(".pick")).toBeEnabled();
     const corruptText = await studio.innerText();
     expect(corruptText).not.toMatch(/https?:\/\/|\.m?js\b|stack/i);
     const corruptLayout = await measureLayoutAndTargets(main, ".studio button", {
@@ -487,17 +488,19 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     const sampleRoute = (route) => (++sampleAttempts === 1 ? route.abort("connectionreset") : route.continue());
     await page.route("**/art/drawer.webp", sampleRoute);
     await btn("Try a sample").tap();
-    await expect(btn("Retry")).toBeVisible({ timeout: 15_000 });
+    await expect(btn(/ again$/)).toBeVisible({ timeout: 15_000 });
     expect(sampleAttempts).toBe(1);
     await expect(status).toHaveText(/could not open the example/i);
     await expect(btn("Save transparent PNG")).toBeHidden();
+    // Nothing to start over yet. Its space stays, so Retry does not move.
+    await expect(btn("Start over")).toBeHidden();
     const fetchFailLayout = await measureLayoutAndTargets(main, ".studio button", {
       maxWidth: 320,
       minTarget: MIN_PRIMARY_TARGET,
     });
     expect(fetchFailLayout.issues, "failed sample fetch controls at 320px").toEqual([]);
 
-    await btn("Retry").tap();
+    await btn(/ again$/).tap();
     await expect(btn("Save transparent PNG")).toBeEnabled({ timeout: 150_000 });
     await expect(studio.locator(".readout")).toHaveText("", { timeout: 10_000 });
     expect(sampleAttempts).toBe(2);
@@ -513,14 +516,14 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await (await chooser).setFiles(DAISY_PATH);
     await btn("Cancel").tap({ timeout: 5000 });
     await expect(studio.locator(".readout")).toContainText("Stopped");
-    await expect(btn("Retry")).toBeVisible();
+    await expect(btn(/ again$/)).toBeVisible();
     const cancelLayout = await measureLayoutAndTargets(main, ".studio button", {
       maxWidth: 320,
       minTarget: MIN_PRIMARY_TARGET,
     });
     expect(cancelLayout.issues, "cancel recovery controls at 320px").toEqual([]);
 
-    await btn("Retry").tap();
+    await btn(/ again$/).tap();
     await expect(btn("Save transparent PNG")).toBeEnabled({ timeout: 150_000 });
     await expect(studio.locator(".readout")).toHaveText("", { timeout: 10_000 });
     await expect(studio.locator(".filename")).toHaveText("daisy.png");
@@ -668,7 +671,8 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await input.setInputFiles({ name: "broken-card.png", mimeType: "image/png", buffer: Buffer.from("corrupt bytes") });
     await expect(studio.getByRole("status")).toContainText("Could not open ");
     await expect(btn("Save transparent PNG")).toBeHidden();
-    await expect(btn("Choose another")).toBeVisible();
+    await expect(btn("Choose another")).toBeHidden();
+    await expect(studio.locator(".pick")).toBeEnabled();
     const cardRecoveryLayout = await measureLayoutAndTargets(main, ".studio button", {
       maxWidth: 390,
       minTarget: MIN_PRIMARY_TARGET,
@@ -681,7 +685,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await expect(btn("Save transparent PNG")).toBeEnabled({ timeout: 150_000 });
     await expect(studio.locator(".readout")).toHaveText("", { timeout: 10_000 });
     await expect(studio.locator(".filename")).toHaveText("daisy.png");
-    await expect(btn("Retry")).toBeHidden();
+    await expect(btn(/ again$/)).toBeHidden();
 
     const secondCardLayout = await measureLayoutAndTargets(main, '.studio button, .studio input[type="range"]', {
       maxWidth: 390,

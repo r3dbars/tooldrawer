@@ -107,7 +107,7 @@ test("Clean Audio guards the in-memory decoder before mixing or denoising", asyn
   const { ctx, shown } = context("clean-audio");
   const error = await soundTool(ctx, new File([new Uint8Array(8)], "fictional-long-walk.wav")).then(() => null, (e) => e);
   assert.equal(error?.code, "too_large");
-  assert.match(error.message, /^Choose a recording up to 2 hours long/);
+  assert.match(error.message, /^This recording is over 2 hours\. Choose a shorter one/);
   assert.equal(read.channels, 0, "no full-length copy is mixed");
   assert.equal(frames, 0, "nothing is denoised");
   assert.equal(shown(), null);
@@ -204,7 +204,6 @@ for (const [where, hidden] of [["a hidden tab", true], ["a tab hidden while it l
       const error = await done.then(() => null, e => e);
       return { read, error, nodes: shown() };
     };
-    // A short one keeps its More options. Those need the whole recording in memory.
     const short = await clean(wavFile(60));
     assert.equal(short.error, null);
     assert.equal(short.read.channels, 1, "decoded in memory");

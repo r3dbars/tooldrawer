@@ -95,10 +95,10 @@ test("the private site hands the last finished PNG to compatible photo tools onl
   const target = document.getElementById("tool-panels").querySelectorAll("main").at(-1);
   const waitForFailure = count => t.waitFor(() => {
     assert.equal(decoded.length, count);
-    assert.match(target.textContent, /Could not finish processing/);
+    assert.match(target.textContent, /hit a problem and stopped/);
   });
   await waitForFailure(1);
-  const retry = target.querySelectorAll("button").find(b => b.textContent === "Retry");
+  const retry = target.querySelectorAll("button").find(b => / again$/.test(b.textContent));
   assert.equal(retry.hidden, false);
   retry.click();
   await waitForFailure(2);
@@ -122,9 +122,21 @@ test("the private site hands the last finished PNG to compatible photo tools onl
   button("Check model").click();
   worker.reply({});
   button("Generate image").click();
-  const large = image(1024);
+  // 1,024 px a side is the most a computer enlarges, and more than a phone does.
+  const { userAgent } = navigator;
+  navigator.userAgent = "iPhone";
+  worker.reply(image(1024));
+  assert.ok(upscale.hidden, "not offered on a phone");
+  navigator.userAgent = userAgent;
+  button("Generate image").click();
+  worker.reply(image(1024));
+  assert.equal(upscale.hidden, false, "offered on a computer");
+  button("Generate image").click();
+  const large = image(1025);
   worker.reply(large);
-  assert.ok(upscale.hidden);
+  assert.ok(upscale.hidden, "over the limit everywhere");
+  upscale.click();
+  assert.equal(state.activeTab, "generate-image");
   assert.equal(save.hidden, false);
   assert.equal(cutout.hidden, false);
   // A late header read must not pull someone back from another tool.
@@ -134,13 +146,16 @@ test("the private site hands the last finished PNG to compatible photo tools onl
   setActiveTab("generate-image");
   assert.equal(await cutout.onclick(), true);
   assert.equal(state.activeTab, "cutout");
-  await t.waitFor(() => assert.match(panels.querySelectorAll("main").at(-1).textContent, /Could not finish processing/));
+  await t.waitFor(() => assert.match(panels.querySelectorAll("main").at(-1).textContent, /hit a problem and stopped/));
   assert.equal(decoded.length, 3);
   assert.deepEqual(await decoded.at(-1).bytes(), await large.blob.bytes());
   setActiveTab("generate-image");
   await save.onclick();
   assert.equal(saved.at(-1).blob, large.blob);
-  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[0]), ["/flux/engine.js"]);
+  const reports = fetch.mock.calls.filter(c => c.arguments[0] === "/api/events");
+  assert.deepEqual(fetch.mock.calls.filter(c => !reports.includes(c)).map(c => c.arguments[0]), ["/flux/engine.js"]);
+  // Reporting is allowed in this test. What it sends never names the picture or its prompt.
+  assert.doesNotMatch(JSON.stringify(reports.map(c => c.arguments[1].body)), /sailboat|tooldrawer-image/i);
   const handoffs = diagnosticLog().filter(entry => entry.action === "host.handoff_tool");
   assert.deepEqual(handoffs.map(entry => entry.fields), [{ tool: "upscale" }, { tool: "cutout" }]);
 });

@@ -1,7 +1,8 @@
-// Shortcuts the active panel's own handlers support. The parent adds the shared ⌘K and Esc.
+// Shortcuts the active panel supports. The parent adds the shared ⌘K and Esc.
+const PLAY = ["Space", "Play or pause"];
 const MAP = {
   voice: [
-    ["Space", "Play or pause"],
+    PLAY,
     ["← →", "Back or forward 5 seconds"],
     ["⌘ or Ctrl Enter", "Play edited text"],
     ["Esc", "Done editing text"],
@@ -9,9 +10,11 @@ const MAP = {
     ["Enter", "Play from a sentence"],
   ],
 };
+for (const id of ["transcribe", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"])
+  MAP[id] = [PLAY];
 
 export function shortcutsFor(panel) {
-  return (MAP[panel] || []).map(([keys, label]) => [keys, label]);
+  return MAP[panel] || [];
 }
 
 // A key hint as aria-keyshortcuts: "⌘ K" -> "Meta+K", "Ctrl K" -> "Control+K".

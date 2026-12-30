@@ -71,7 +71,7 @@ export function setupTapeKeys() {
   });
 }
 
-// A playback preference only. The exported WAV keeps the original rate.
+// The speed to play and save at. Text to Speech stretches the sound to match.
 export function setupSpeedKey(button) {
   const rates = [1, 1.25, 1.5, .8];
   function setRate(rate) {

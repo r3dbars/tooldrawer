@@ -345,9 +345,45 @@ test("native caption previews keep the picture and subtitles after sound ends", 
   assert.ok(pictures.subarray(0, 3 * size).every(v => v < 40));
   assert.ok(pictures.subarray(3 * size).some(v => v > 200));
   const { videoPcm } = await import("../src/core/local-video.mjs");
-  const original = (await videoPcm(input)).subarray(12000);
-  const sound = await videoPcm(crossing);
+  const original = (await videoPcm(input)).subarray(12000, 16000);
+  // The file must say its sound is as long as the speech. Some FFmpeg versions
+  // also decode the AAC padding past that point, which a player does not play.
+  const { streams: [track] } = JSON.parse((await run("ffprobe", ["-v", "error", "-select_streams", "a:0",
+    "-show_entries", "stream=start_time,duration,sample_rate", "-of", "json", crossing])).stdout);
+  assert.equal(Number(track.start_time), 0);
+  assert.ok(Math.abs(Number(track.duration) * 16000 - 4000) < 16, track.duration);
+  const decoded = await videoPcm(crossing), end = Math.round(Number(track.duration) * 16000);
+  const sound = decoded.subarray(0, end);
   assert.ok(Math.abs(sound.length - 4000) < 16);
-  const error = sound.reduce((sum, v, i) => sum + (v - original[i]) ** 2, 0);
-  assert.ok(error < original.reduce((sum, v) => sum + v * v, 0) * 0.1, "speech matches the source at 0.75 s");
+  const shared = Math.min(sound.length, original.length);
+  const error = sound.subarray(0, shared).reduce((sum, v, i) => sum + (v - original[i]) ** 2, 0);
+  assert.ok(error < original.subarray(0, shared).reduce((sum, v) => sum + v * v, 0) * 0.1, "speech matches the source at 0.75 s");
+  // Past the track's end only the faint rest of its last AAC frame may decode:
+  // under one frame, and under 1% of the speech just before it.
+  const peak = part => part.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  const aacFrame = 1024 * 16000 / Number(track.sample_rate);
+  const onlyPadding = (pcm, end) => pcm.length - end < aacFrame && peak(pcm.subarray(end)) < 0.01 * peak(pcm.subarray(end - 100, end));
+  assert.ok(peak(sound.subarray(-100)) > 0.05, "speech is still loud where the sound ends");
+  assert.ok(onlyPadding(decoded, end), `${decoded.length - end} samples after the end, peak ${peak(decoded.subarray(end))}`);
+  // The same check must refuse real speech there, however short, and a long silence.
+  assert.equal(onlyPadding(sound, end - 96), false);
+  assert.equal(onlyPadding(Float32Array.from({ length: end + Math.ceil(aacFrame) }, (_, i) => sound[i] ?? 0), end), false);
+
+  // Silence recorded in the track is part of the video. Keep it all.
+  const quiet = join(dir, "quiet.mp4");
+  await run("ffmpeg", ["-v", "error", "-i", input, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac",
+    "-af", "atrim=end=1,apad=whole_dur=1.5", quiet]);
+  const still = await preview(0.7, 1.4, quiet);
+  const kept = JSON.parse((await run("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries",
+    "stream=duration", "-of", "json", still])).stdout).streams[0].duration;
+  assert.ok(Math.abs(Number(kept) * 16000 - 12800) < 16, kept);
+  // Its samples must be the source's own: 0.3 s of speech, then silence all the way.
+  const saved = await videoPcm(still), source = (await videoPcm(quiet)).subarray(11200, 24000);
+  assert.ok(saved.length > 12800 - 16 && saved.length < 12800 + aacFrame, String(saved.length));
+  const both = Math.min(saved.length, source.length);
+  assert.ok(both > 12800 - 16, String(both));
+  const gap = saved.subarray(0, both).reduce((sum, v, i) => sum + (v - source[i]) ** 2, 0);
+  assert.ok(gap < source.subarray(0, both).reduce((sum, v) => sum + v * v, 0) * 0.1, "speech and silence match the source at 0.7 s");
+  // AAC can smear the last word over two frames.
+  assert.ok(peak(saved.subarray(4800 + Math.ceil(2 * aacFrame))) < 0.01 * peak(saved.subarray(0, 4800)), "recorded silence stays silent");
 });

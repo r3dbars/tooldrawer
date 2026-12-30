@@ -12,7 +12,7 @@ const FIXED = [
 ];
 // Studio exports that only download a file.
 const SAVE =
-  /^Save ((?:clean|original|shortened|voice|music) WAV|with (?:white|dark) background|JSON|PNG|SRT|VTT|transparent PNG|TXT|video|clip|frame)$/;
+  /^Save ((?:clean|original|shortened|voice|music) WAV|with (?:white|dark) background|JPG|JSON|PNG|SRT|VTT|transparent PNG|TXT|video|clip|frame)$/;
 const BAD = /mic|send|share|delete|remove|clear|reset|undo|upload/i;
 
 function usable(b, root) {

@@ -7,6 +7,7 @@ import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } 
 import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { SPEECH_CPU } from "../core/speech-cpu.mjs";
+import { noSpeechWarning } from "../core/speech-warning.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
 import { subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
@@ -623,5 +624,8 @@ export async function transcribe({
     progress: 1,
   });
 
-  return { tool: "transcribe", inputPath: absInput, outputPath: resolvedOut, model: wordTimestamps ? "cohere-transcribe-2.0-nano-ONNX" : MODEL_KEY, ...result, bytes, sha256: digest };
+  return {
+    tool: "transcribe", inputPath: absInput, outputPath: resolvedOut, model: wordTimestamps ? "cohere-transcribe-2.0-nano-ONNX" : MODEL_KEY, ...result, bytes, sha256: digest,
+    ...(!segments.length && { warning: noSpeechWarning(hasOutputPath, savedFormat) }),
+  };
 }

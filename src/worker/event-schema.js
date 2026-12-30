@@ -8,8 +8,9 @@ import {
   MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS,
   VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS,
   FALLBACK_REASONS, CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
-  RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS, CALL_LINKS,
+  ACTIVE_RUN_STAGES, RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS, CALL_LINKS,
 } from "../telemetry/vocab.js";
+import { validRunFields } from "../telemetry/run-schema.js";
 import { CLIENTS } from "../telemetry/client.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
@@ -22,7 +23,7 @@ export const audioControls = {
   voice: ["voices_opened", "voice_changed", "audition", "samples_opened", "sample_chosen",
     "sample_undone", "edit_opened", "text_edited", "options_opened", "model_auto", "model_small",
     "model_fast", "model_changed", "speed", "sentence_jump"],
-  transcribe: ["pick_file", "pick_cancel", "file_unsupported", "record_stop", "record_discard",
+  transcribe: ["pick_file", "pick_cancel", "file_unsupported", "record_stop", "record_keep", "record_discard",
     "mic_cancel", "take_discard", "play", "pause", "end", "seek", "share"],
   "clean-audio": ["pick_file", "start_over", "play", "pause", "end", "seek", "more_opened",
     "compare_original", "compare_clean", "compare_shortened", "shorten", "undo_shorten",
@@ -65,8 +66,8 @@ const actions = {
   // A run still active when the page was hidden or closed (action: last
   // stage), and one the next load found unfinished and unclosed (action: how
   // that page loaded). See src/ui/run-marker.js.
-  run_hidden: RUN_MARK_STAGES,
-  run_closed: RUN_MARK_STAGES,
+  run_hidden: ACTIVE_RUN_STAGES,
+  run_closed: ACTIVE_RUN_STAGES,
   run_interrupted: NAV_TYPES,
   export: [
     "requested",
@@ -336,6 +337,7 @@ export function validEvent(e) {
     (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
     entryMisplaced(e) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
+    !validRunFields(ev, e.action, e.stage, e.surface === "panel") ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.
     (ev === "host" &&

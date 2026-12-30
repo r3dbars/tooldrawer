@@ -51,7 +51,7 @@ for (const panel of [false, true]) {
           await expect(preview).toBeHidden();
         }
         await root.locator('input[type="file"]').setInputFiles(file);
-        await expect(preview.or(button("Retry"))).toBeVisible({ timeout: 120_000 });
+        await expect(preview.or(button(/ again$/))).toBeVisible({ timeout: 120_000 });
         await expect(preview, await root.locator(".readout").innerText()).toBeVisible();
         if (!upscale && index === 1) {
           await root.getByRole("slider", { name: "Reveal original photo" }).press("End");
@@ -78,7 +78,7 @@ for (const panel of [false, true]) {
         } else expect(full.center).toBe(255);
         if (upscale && index === 1) {
           await root.getByRole("spinbutton").fill("317");
-          const resized = await matchPreview(preview, () => save("Save PNG", "flower-upscaled.png"), { width: 317 });
+          const resized = await matchPreview(preview, () => save("Save PNG", "flower-upscaled-317.png"), { width: 317 });
           expect(resized.size).toEqual([317, 319]);
         }
       }

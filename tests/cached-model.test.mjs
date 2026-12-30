@@ -95,6 +95,34 @@ test("truncation and cancellation cannot write partial assets or retry after abo
 
 const loads = notes => notes.filter(n => n.kind === "model_load").map(n => n.fields.cache);
 
+for (const outcome of ["opened", "unavailable", "denied"]) {
+  test("cancel while opening storage skips cache work and reporting when " + outcome, async t => {
+    const { store, requests } = fixture(t);
+    const match = t.mock.method(store, "match");
+    const opening = Promise.withResolvers();
+    globalThis.caches.open = () => opening.promise;
+    const stop = new AbortController(), notes = [];
+    const pending = modelBytes(key, hash, bytes.length, stop.signal, note => notes.push(note));
+    stop.abort();
+    if (outcome === "denied") opening.reject(new DOMException("Denied", "SecurityError"));
+    else opening.resolve(outcome === "opened" ? store : undefined);
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(notes, []);
+    assert.equal(match.mock.callCount(), 0);
+    assert.deepEqual(requests, []);
+  });
+}
+
+test("denied storage without cancellation reports the fallback and downloads once", async t => {
+  const { requests } = fixture(t);
+  globalThis.caches.open = async () => { throw new DOMException("Denied", "SecurityError"); };
+  const notes = [];
+  assert.deepEqual(await modelBytes(key, hash, bytes.length, undefined, note => notes.push(note)), bytes);
+  assert.deepEqual(notes.map(n => n.stage), ["model_cache", "cache_miss"]);
+  assert.equal(notes[0].err.code, "cache_unavailable");
+  assert.deepEqual(requests, [key]);
+});
+
 test("decoded compact entries are left alone, not reported as corrupt", async t => {
   const { requests, saved } = fixture(t);
   const notes = [];

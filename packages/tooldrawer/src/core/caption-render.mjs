@@ -39,7 +39,7 @@ export async function drawCaptions(dir, words, captions, video, duration, signal
     if (t >= to) break;
     while (scenes[scene]?.end <= t) scene++;
     const split = scenes[scene]?.start <= t && scenes[scene].layout === "split";
-    const y = captionPosition(position, split);
+    const y = captionPosition(position, split, width > height);
     const cue = cueAt(cues, t, style);
     if (previous === cue && last === y) continue;
     previous = cue;
@@ -55,7 +55,7 @@ export async function drawCaptions(dir, words, captions, video, duration, signal
   }
   if (!index) {
     g.clearRect(0, 0, width, height);
-    paint(g, cueAt(cues, from, style), from, style, color, false, captionPosition(position, false), captions);
+    paint(g, cueAt(cues, from, style), from, style, color, false, captionPosition(position, false, width > height), captions);
     await writeFile(join(dir, "0.png"), await canvas.encode("png"), { signal });
     lines.push("file 0.png");
     index = 1;

@@ -170,7 +170,7 @@ test("a failed replacement after Discard edits keeps the previous video, unsaved
 
   assert.equal(name(), "one.mp4", "filename restores to the surviving video");
   assert.equal(container.querySelector(".ev"), originalEditor, "previous editor DOM stays mounted");
-  assert.match(container.querySelector(".readout").querySelector(".note").textContent, /previous result.*MP4.*WebM/);
+  assert.match(container.querySelector(".readout").querySelector(".note").textContent, /previous result.*broken\.mp4 is damaged/);
   assert.equal(button("Undo").disabled, false, "unsaved edit history survives");
   assert.equal(leaving(), true, "beforeunload guard still protects surviving edits");
 
@@ -212,10 +212,10 @@ test("retrying a transient replacement failure still guards surviving unsaved ed
   assert.equal(name(), "one.mp4");
   assert.equal(container.querySelector(".ev"), originalEditor);
   assert.equal(leaving(), true);
-  assert.equal(button("Retry").hidden, false);
+  assert.equal(button("Transcribe again").hidden, false);
 
   // Clicking Retry asks again because one.mp4's unsaved edits survived.
-  button("Retry").click();
+  button("Transcribe again").click();
   assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
   answer("Keep editing");
   assert.equal(attempts, 1, "Keep editing cancels the retry");
@@ -224,7 +224,7 @@ test("retrying a transient replacement failure still guards surviving unsaved ed
 
   // Confirming Retry once the failure clears commits flaky.mp4 cleanly.
   fake.openVideo = goodOpen;
-  button("Retry").click();
+  button("Transcribe again").click();
   answer("Discard edits");
   await until(() => container.querySelector(".ev") !== originalEditor && !container.querySelector(".output").inert);
   assert.equal(name(), "flaky.mp4");
@@ -475,8 +475,8 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   t.after(onDiagnostic(({ event, action, fields }) => { if (event === "error") reports.push([fields.tool, action, fields.err_code, fields.err_site]); }));
   const { openVideo } = fake, broken = "This file could not be opened.";
   const refusals = [
-    ["unsupported_format", "Could not open one.mp4. Choose an MP4, MOV or WebM file.", async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
-    ["too_large", `Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, async () => ({ ...await openVideo(), length: MAX_VIDEO_MINUTES * 60 + 1 })],
+    ["unsupported_format", "one.mp4 is damaged or not really a video. Try another copy.", async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
+    ["too_large", `This video is over ${MAX_VIDEO_MINUTES} minutes. Trim it, or choose a shorter one.`, async () => ({ ...await openVideo(), length: MAX_VIDEO_MINUTES * 60 + 1 })],
   ];
   // Add Captions also takes a video together with its timed words.
   for (const words of id === "add-captions" ? [[], [new File(["[]"], "words.json")]] : [[]]) for (const [code, message, opens] of refusals) {
@@ -485,7 +485,7 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
     drawer.acceptFiles([clip("one.mp4"), ...words]);
     await until(() => reports.length);
     await settle();
-    assert.equal(container.querySelector(".note").textContent, words.length ? message.replace("one.mp4", "this video") : message);
+    assert.equal(container.querySelector(".note").textContent, words.length && code === "unsupported_format" ? "Could not open this video. Choose an MP4, MOV or WebM file." : message);
     assert.deepEqual(reports.splice(0), [[id, "input_decode", code, "video_read"]]);
   }
 
@@ -528,6 +528,26 @@ test("an unchanged video opens Add captions on the original file, without export
   assert.deepEqual(editedTimings(original).map(({ text, start, end }) => [text, start, end]),
     [["Um,", 0, 1], ["hello", 1, 3], ["there.", 3, 6]]);
   assert.equal(editedTimings(new File([original], original.name, { type: original.type })), undefined);
+});
+
+test("a delayed captions panel cannot take an old video after the last word is cut", async t => {
+  const pending = [], received = [];
+  const { button, load } = await open(t, [], "edit-video", {
+    openLocal(id, file, current) {
+      pending.push(() => { if (!current || current()) received.push(file); });
+    },
+  });
+  await load("one.mp4");
+  await button("Add captions").onclick();
+  fake.on.onCut(0, 2);
+  assert.equal(button("Add captions").disabled, true);
+  pending.shift()();
+  assert.deepEqual(received, []);
+  button("Undo").click();
+  await button("Add captions").onclick();
+  pending.shift()();
+  assert.equal(received.length, 1);
+  assert.deepEqual(await received[0].bytes(), await clip("one.mp4").bytes());
 });
 
 test("a cut video is exported once for Add captions, without a download, and empty edits cannot go next", async t => {

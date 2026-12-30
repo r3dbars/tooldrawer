@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { analyze } from "../src/tools/edit-video/analyze.js";
-import { readWordTimes, phrases, cueAt } from "../src/tools/edit-video/caption-paint.js";
+import { captionPosition, readWordTimes, paint, phrases, cueAt, styles } from "../src/tools/edit-video/caption-paint.js";
 import { finishCaption } from "../src/tools/edit-video/caption-text.js";
 
 const list = [
@@ -66,4 +66,47 @@ test("a short gap inside a phrase keeps the line steady without extending a sing
   assert.equal(cueAt(cues, 0.4, "solo"), null);
   assert.equal(cueAt(cues, 1, "mark"), null);
   assert.equal(cueAt(cues, 2, "mark"), null);
+});
+
+// Records what the painter draws, with letters half as wide as the type size.
+function drawn(width, height, style, position, options, lines = [[list[0], list[1]], [list[2]]]) {
+  let y = 0, size = 0;
+  const saved = [], marks = [];
+  const g = {
+    canvas: { width, height }, save: () => saved.push(y), restore: () => { y = saved.pop(); },
+    translate: (_, by) => { y += by; }, scale() {}, rotate() {}, beginPath() {}, roundRect() {}, fill() {},
+    set font(value) { size = parseFloat(/([\d.]+)px/.exec(value)[1]); },
+    measureText: text => ({ width: text.length * size / 2 }),
+    strokeText: text => marks.push(["edge", text]), fillText: text => marks.push(["word", text, y]),
+  };
+  const spot = paint(g, { word: lines.at(-1).at(-1), lines }, 5, style, "#ffdc41", false, position, options);
+  return { ...spot, marks, middle: marks.filter(m => m[0] === "word").map(m => m[2]) };
+}
+
+test("every word without a box behind it gets a dark edge", () => {
+  for (const [style] of styles) {
+    const { marks } = drawn(1080, 1920, style);
+    const edged = marks.filter(m => m[0] === "edge").length, words = marks.filter(m => m[0] === "word").length;
+    assert.equal(edged, style === "classic" ? 0 : style === "mark" ? words - 1 : words, style);
+  }
+});
+
+test("captions start low on a wide picture, stay put on an upright one, and never leave it", () => {
+  for (const [style] of styles) {
+    assert.ok(drawn(1920, 1080, style).at > 0.84, style);
+    assert.equal(drawn(1080, 1920, style).at.toFixed(3), style === "classic" ? "0.790" : "0.705", style);
+    for (const [width, height] of [[1920, 1080], [1080, 1080], [1080, 1920]]) for (const position of [0, 0.1, 0.5, 0.9, 1]) {
+      const { at, tall } = drawn(width, height, style, position, { fontSize: height / 8 });
+      assert.ok(at - tall / 2 >= 0.0199 && at + tall / 2 <= 0.9801, `${style} ${width}x${height} at ${position}`);
+    }
+  }
+  assert.equal(drawn(400, 100, "mark", 0.9, { fontSize: 90 }).at, 0.5, "a block taller than the picture is centered");
+  assert.equal(captionPosition("bottom", false, true), 0.86);
+  assert.equal(captionPosition("bottom", false, false), 0.79);
+});
+
+test("the place the painter reports is where it drew the words", () => {
+  const { at, middle } = drawn(1920, 1080, "mark", 0.3);
+  assert.equal(at, 0.3);
+  assert.ok(Math.abs((middle[0] + middle.at(-1)) / 2 - 0.3 * 1080) < 1e-6);
 });

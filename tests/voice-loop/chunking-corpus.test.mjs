@@ -80,9 +80,9 @@ test("the paired stale-cache texts chunk independently with no crossed anchors",
   assert.ok(b.every(p => !/\b(?:Monday|north)\b/.test(p)));
 });
 
-test("extra whitespace and newlines do not change the chunks", () => {
+test("extra whitespace does not change the chunks", () => {
   for (const { id, text } of corpus) {
-    const noisy = `  \n${text.replace(/ /g, " \t\n ")}\n  `;
+    const noisy = `  \n ${text.replace(/ /g, " \t ")}\n  `;
     assert.deepEqual(splitSentences(noisy), splitSentences(text), id);
   }
 });

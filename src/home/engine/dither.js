@@ -29,14 +29,6 @@ export const appear = (el, { from = 0, to = 1, ms = 420, delay = 0 } = {}) => ne
   const go = n => { const k = clamp((n - t0) / ms); dissolve(el, from + (to - from) * k); k < 1 ? requestAnimationFrame(go) : done(); }; requestAnimationFrame(go);
 });
 
-// Every element with data-in appears this way the first time it is scrolled into view. data-in="120" waits 120ms.
-export const watchIn = (root = document) => {
-  const els = [...root.querySelectorAll('[data-in]')]; if (still || !('IntersectionObserver' in window)) return;
-  els.forEach(e => dissolve(e, 0));
-  const io = new IntersectionObserver(list => { for (const e of list) if (e.isIntersecting) { io.unobserve(e.target); appear(e.target, { delay: +e.target.dataset.in || 0 }); } }, { rootMargin: '0px 0px -9% 0px', threshold: .01 });
-  els.forEach(e => io.observe(e));
-};
-
 // Covers the screen in dither, runs `during`, and uncovers it. Used for long jumps, so nobody is dragged past ten chapters.
 export const wipe = async during => {
   if (still) return during();

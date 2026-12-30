@@ -42,6 +42,8 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   cursor: pointer;
 }
 .rf canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100% }
+/* Room around what the page moves to when the video opens. */
+.rf-stage, .rf .transport { scroll-margin: 12px }
 /* Kept in the layout. A video that is not displayed stops handing out frames. */
 .studio video.rf-source {
   position: absolute;
@@ -85,7 +87,6 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   touch-action: pan-y;
   -webkit-tap-highlight-color: transparent;
 }
-.rf-face[hidden] { display: none }
 .studio .rf-face:focus-visible { outline: 3px solid #fff; outline-offset: 1px; box-shadow: 0 0 0 6px #0d0d0f }
 
 /* ---- Segmented scene timeline & fine scrub rail ---- */
@@ -136,9 +137,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   touch-action: pan-y;
   cursor: pointer;
 }
-.rf-track.scrubbing {
-  cursor: ew-resize;
-}
+.rf-track.scrubbing { cursor: ew-resize }
 
 .rf-seg {
   --seg-bg: light-dark(#f2f2f5, #191a20);
@@ -210,9 +209,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   background: var(--line-strong);
   pointer-events: none;
 }
-.rf-seg[data-cut="shot"][aria-selected="true"]::before {
-  background: var(--pale);
-}
+.rf-seg[data-cut="shot"][aria-selected="true"]::before { background: var(--pale) }
 
 /* Crisp edited-by-hand indicator dot. */
 .rf-seg[data-edited="true"]::after {
@@ -232,14 +229,8 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   box-shadow: none;
 }
 
-.rf-seg-ico {
+.rf-seg-ico, .rf-seg-ico svg {
   flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-}
-.rf-seg-ico svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -290,7 +281,6 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 }
 .rf-rail-fill {
   height: 100%;
-  width: 100%;
   transform-origin: left center;
   transform: scaleX(0);
   background: #3f55ff;
@@ -371,7 +361,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 12px;
   min-width: 0;
   margin-top: -6px; /* pulls cleanly under the 44px scrub touch box without overlapping it */
 }
@@ -398,23 +388,17 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 /* A counter is as wide as it will ever need to be, so the keys beside it stay put. */
 .rf-cuts [data-room] { display: inline-grid }
 .rf-cuts [data-room]::after { content: attr(data-room); height: 0; overflow: hidden; visibility: hidden }
-.rf-badge-count { justify-items: end }
-.rf-tl-badge {
-  padding-inline: 4px;
-  font: 550 12.5px/1 var(--sans);
-  font-variant-numeric: tabular-nums;
-  color: var(--soft);
-  white-space: nowrap;
-}
 
 .studio .rf .td-keys {
   --height: 52px;
   --travel: 5px;
-  grid-template-columns: minmax(52px, .8fr) minmax(52px, .7fr) minmax(0, 2.2fr);
   margin: 0;
   padding: 0;
   background: none;
 }
+.studio .rf .td-keys button[data-key] { --share: 7; --least: 52px }
+.studio .rf .td-keys button[data-key]:first-child { --share: 8 }
+.studio .rf .td-keys button[data-key=primary] { --share: 22; --least: 0px }
 /* Save leads here. Play and speed sit on a quiet face that still shows as a key. */
 .studio .rf .td-keys button[data-key]:not([data-key=primary]) { --face: light-dark(#ececee, #333336); color: var(--text) }
 /* Chat has no colors of its own for the leading key. */
@@ -453,20 +437,12 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 .studio .rf [aria-disabled="true"] { opacity: .55; cursor: default }
 .studio .rf .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--soft) }
 
-/* ---- Section Inspector Card ---- */
+/* ---- Section inspector. No box of its own: the groups inside already have one. ---- */
 .rf-inspector {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card-2);
-}
-.rf-inspector .rf-group {
-  border: 1px solid var(--line);
-  background: light-dark(#e9e9ed, #151517);
 }
 /* The words wrap beside the keys and never push them down. Two lines fit in a key's height. */
 .rf-sec-head {
@@ -484,7 +460,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   min-width: 0;
 }
 .rf-sec-name {
-  font: 600 13.5px/1.2 var(--sans);
+  font: 560 14px/1.2 var(--sans);
   letter-spacing: -0.015em;
   color: var(--text);
   white-space: nowrap;
@@ -503,10 +479,9 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   border-radius: 99px;
   background: color-mix(in srgb, var(--blue) 18%, transparent);
   color: light-dark(#1b22c4, #a9b9ff);
-  font: 600 11.5px/1.2 var(--sans);
+  font: 560 12px/1.2 var(--sans);
   white-space: nowrap;
 }
-.rf-edited-badge[hidden] { display: none }
 .rf-history {
   display: inline-flex;
   align-items: center;
@@ -536,11 +511,10 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   border-color: var(--line);
   background: var(--card);
   color: var(--soft);
-  font: 550 13px/1.2 var(--sans);
+  font: 560 13px/1.2 var(--sans);
   box-shadow: none;
   white-space: nowrap;
 }
-.studio .rf .rf-apply-all[hidden] { display: none }
 
 .rf-sec-detail {
   display: flex;
@@ -548,19 +522,23 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* An empty one takes no room. */
+  margin-top: -8px;
+  padding-top: 8px;
+  align-content: start;
 }
-.rf-sec-detail[hidden] { display: none }
+/* Beside or under the picture the box keeps its height, so what is below it stays put from one section to the next. */
+.rf.framing .rf-sec-detail { min-height: 60px }
 .rf-detail-item {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.rf-detail-item[hidden] { display: none }
 .rf-frame-row { margin-left: auto }
 .rf-sub-label {
   flex: none;
-  font: 550 12.5px/1.2 var(--sans);
+  font: 500 13px/1.2 var(--sans);
   color: var(--mute);
   white-space: nowrap;
 }
@@ -587,7 +565,6 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   box-shadow: none;
   white-space: nowrap;
 }
-.studio .rf .rf-chips .rf-chip[hidden] { display: none }
 .rf-dot {
   flex: none;
   width: 7px;
@@ -599,26 +576,10 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 .rf-dot[data-speaking] { background: var(--pale) }
 .rf-chip[aria-pressed="true"] .rf-dot { background: #ffffff59 }
 .rf-chip[aria-pressed="true"] .rf-dot[data-speaking] { background: #fff }
-.rf-dot[hidden] { display: none }
 
-.rf-nudge { flex: 0 0 auto }
-.studio .rf .rf-nudge .rf-nudge-step {
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-}
-.studio .rf .rf-nudge .rf-nudge-step svg {
-  width: 18px;
-  height: 18px;
-}
+.rf-nudge, .studio .rf .rf-nudge .studio-btn { flex: none }
 .studio .rf .rf-nudge .rf-nudge-center {
-  flex: 0 0 auto;
   min-width: 60px;
-  min-height: 44px;
-  padding-inline: 10px;
   font-size: 13px;
 }
 
@@ -630,6 +591,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 /* Compact phones & narrow chat cards */
 @container (max-width: 480px) {
   .rf-frame-row { margin-left: 0 }
+  .rf.framing .rf-sec-detail { min-height: 120px }
 }
 /* These two measure the row of layout keys, not the tool. */
 @container (max-width: 420px) {
@@ -638,10 +600,6 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 }
 @container (max-width: 300px) {
   .studio .rf .rf-apply-all { flex: 1 0 100% }
-}
-@container (max-width: 380px) {
-  .rf-cuts { gap: 4px 6px }
-  .rf-badge-word { display: none }
 }
 /* The name and the time take two lines beside the keys. "Edited" shrinks to a dot after
    the time, still read out, so an edit moves nothing. */
@@ -655,8 +613,9 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 /* Room for both pictures side by side. The chat panel stays on the phone layout until here too. */
 @container (min-width: 760px) {
   .studio .rf {
-    /* As tall as the column beside it, so choosing Whole picture never moves the timeline. */
-    --stage: clamp(506px, 100svh - 368px, 600px);
+    /* As tall as the column beside it, so choosing Whole picture never moves the timeline.
+       Never taller than the window, such as a phone on its side. */
+    --stage: min(clamp(506px, 100svh - 368px, 600px), 100svh - 24px);
     grid-template:
       "stage wide" auto
       "stage inspector" auto
@@ -679,6 +638,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   .rf-inspector { grid-area: inspector }
   .rf-note { grid-area: note }
   .rf-deck { grid-area: deck }
+  .rf-sec-detail { min-height: 60px }
 }
 
 /* Reduced motion */

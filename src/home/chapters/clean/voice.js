@@ -24,7 +24,7 @@ export const makeVoice = (S, c, { begin, pause, choose, heard, share }) => {
     if (staged && t >= PAUSE[0]) { staged = false; pause(); }
     clip?.mix(gone());
   };
-  const ask = on => { asked = on; button.classList.toggle('talking', on); label.textContent = on ? 'Stop' : 'Hear it'; session(on ? 'playback' : 'auto'); };
+  const ask = on => { asked = on; button.classList.toggle('talking', on); label.textContent = on ? 'Stop' : 'Play recording'; session(on ? 'playback' : 'auto'); };
   const stopped = () => { clip = null; staged = false; ask(false); say(-1); };
   const play = async () => {
     S.sound.quiet(); ask(true); time = 0; chosen = null; staged = begin(); S.tell(staged ? 'Playing. First with the traffic, then without it.' : 'Playing.');

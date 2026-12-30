@@ -22,7 +22,7 @@
   height: 16px;
 }
 #td-actions kbd {
-  font: 500 11px/18px var(--sans);
+  font: 500 12px/18px var(--sans);
   color: var(--td-quiet);
   white-space: nowrap;
   padding: 0 5px;
@@ -51,9 +51,6 @@
   border-radius: 15px;
   color: var(--td-ink);
   background: var(--td-paper);
-  box-shadow:
-    0 14px 65px #0002,
-    0 2px 6px #0001;
   font-family: var(--sans, system-ui, sans-serif);
   font-size: 14px;
   line-height: 1.45;
@@ -64,7 +61,7 @@
   cursor: pointer;
 }
 #td-commands::backdrop {
-  background: #11111455;
+  background: #11111466;
 }
 #td-commands .td-filter,
 #td-list > div,
@@ -199,4 +196,21 @@
       transform: translateY(-3px);
     }
   }
+}
+/* The question Clear cache asks in its own place, inside How it works. */
+.standalone .ask-here {
+  flex-basis: 100%;
+  padding: 0;
+}
+.ask-here .note {
+  margin: 4px 0 12px;
+  font-size: 13px;
+}
+.ask-here .rail {
+  display: flex;
+  gap: 8px;
+}
+.standalone .ask-here .rail button {
+  flex: 1;
+  margin: 0;
 }

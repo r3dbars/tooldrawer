@@ -142,7 +142,7 @@ export function orderedFunnel(events) {
     if (!["web", "panel"].includes(surface) ||
         !["td_run_started", "td_ttfv", "td_run_finished", "td_export"].includes(event)) continue;
     if (![visit, p.view_id, p.run].every(present) || (p.distinct_id != null && p.distinct_id !== visit) ||
-        !Number.isSafeInteger(p.seq) || p.seq < 1) {
+        !Number.isSafeInteger(p.seq) || p.seq < 1 || p.seq > eventSchema.numeric.seq) {
       dropped.unkeyed++;
       continue;
     }

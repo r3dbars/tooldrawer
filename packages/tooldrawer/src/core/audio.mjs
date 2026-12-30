@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { invalidWavFrame, missingWavFrames, wavHeader } from "../shared/encode-wav.js";
-import { corruptInput, inputError, unsupportedError } from "./errors.mjs";
+import { corruptInput, inputError, ToolError, unsupportedError } from "./errors.mjs";
 import { ensureReadableFile, writeOutputFile } from "./io.mjs";
 import { step } from "./stage.mjs";
 import { incompleteAudio } from "../shared/audio-copy.js";
@@ -126,23 +126,44 @@ const FLOAT_READERS = {
   64: (bytes, at) => bytes.readDoubleLE(at) || 0,
 };
 
-async function* wavBlocks(path, wav) {
+async function* wavBlocks(path, wav, recoverInverted, signal) {
   const sample = (wav.float ? FLOAT_READERS : READERS)[wav.bits];
   // Keep the same memory budget even for unusually wide multichannel audio.
   const blockFrames = Math.min(WAV_READ_FRAMES, Math.floor(2 ** 20 / wav.frameBytes));
   const bytes = Buffer.alloc(blockFrames * wav.frameBytes);
   const file = await open(path, "r");
-  try {
+  async function readBlock(done) {
+    signal?.throwIfAborted();
+    const want = Math.min(blockFrames, wav.frames - done) * wav.frameBytes;
+    const { bytesRead } = await file.read(bytes, 0, want, wav.start + done * wav.frameBytes);
+    const frames = Math.floor(bytesRead / wav.frameBytes);
+    if (!frames) throw cutShort("WAV file");
+    return frames;
+  }
+  // Match stereo-pair.js. A later independent channel rules out a reversed
+  // microphone, so decide once for the recording before emitting any mono.
+  async function invertedPair() {
+    let audible = false;
     for (let done = 0; done < wav.frames; ) {
-      const want = Math.min(blockFrames, wav.frames - done) * wav.frameBytes;
-      const { bytesRead } = await file.read(bytes, 0, want, wav.start + done * wav.frameBytes);
-      const frames = Math.floor(bytesRead / wav.frameBytes);
-      if (!frames) throw cutShort("WAV file");
+      const frames = await readBlock(done);
+      for (let at = 0; at < frames * wav.frameBytes; at += wav.frameBytes) {
+        const left = sample(bytes, at), sum = left + sample(bytes, at + wav.sampleBytes);
+        if (!Number.isFinite(sum) || Math.abs(sum) > 1 / 32768) return false;
+        if (Math.abs(left) > 0.001) audible = true;
+      }
+      done += frames;
+    }
+    return audible;
+  }
+  try {
+    const channels = recoverInverted && wav.channels === 2 && await invertedPair() ? 1 : wav.channels;
+    for (let done = 0; done < wav.frames; ) {
+      const frames = await readBlock(done);
       const mono = new Float32Array(frames);
       for (let f = 0; f < frames; f++) {
         let sum = 0;
-        for (let c = 0; c < wav.channels; c++) sum += sample(bytes, f * wav.frameBytes + c * wav.sampleBytes);
-        mono[f] = Math.max(-1, Math.min(1, sum / wav.channels));
+        for (let c = 0; c < channels; c++) sum += sample(bytes, f * wav.frameBytes + c * wav.sampleBytes);
+        mono[f] = Math.max(-1, Math.min(1, sum / channels));
       }
       done += frames;
       yield mono;
@@ -319,7 +340,7 @@ async function* limited(blocks, rate, signal) {
 // Open a recording as mono blocks at `rate`, decoded as they are read, so its
 // length never decides how much memory a tool needs. `seconds` is the length
 // the file states, for progress only; ffmpeg reports it with the first block.
-export async function openAudio(inputPath, rate, { signal, videoClock = false } = {}) {
+export async function openAudio(inputPath, rate, { signal, videoClock = false, recoverInverted = false } = {}) {
   const path = await ensureReadableFile(inputPath);
   signal?.throwIfAborted();
   const wav = await step("input_read", async () => {
@@ -335,7 +356,7 @@ export async function openAudio(inputPath, rate, { signal, videoClock = false } 
   const audio = { seconds: wav?.frames ? wav.frames / wav.sampleRate : null };
   audio.blocks = limited(
     wav?.frames !== undefined
-      ? resample(wavBlocks(path, wav), wav.sampleRate, rate)
+      ? resample(wavBlocks(path, wav, recoverInverted, signal), wav.sampleRate, rate)
       : ffmpegBlocks(audio, path, rate, signal, wav?.unsupported, videoClock),
     rate, signal,
   );
@@ -421,11 +442,15 @@ export async function writeMonoWav(outputPath, blocks, length, sampleRate, write
     const header = new Uint8Array(wavHeader(length * 2, sampleRate));
     hash.update(header);
     yield header;
+    let remaining = length;
     for await (const block of blocks) {
+      remaining -= block.length;
+      if (remaining < 0) throw new ToolError("The audio is longer than the WAV header indicates.");
       const bytes = bytesOf(toPcm16(block));
       hash.update(bytes);
       yield bytes;
     }
+    if (remaining !== 0) throw new ToolError("The audio ended before the WAV was complete.");
   }
   const path = await writeOutputFile(outputPath, file(), writeOptions);
   return { path, bytes: 44 + length * 2, sha256: hash.digest("hex"), durationSec: length / sampleRate, sampleRate };

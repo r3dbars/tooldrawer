@@ -63,7 +63,7 @@ test("Remove Background Music runs the sample, switches A/B/C tracks and fits mo
   await routeMusicWorker(page);
   await page.goto("/remove-music");
   const panel = page.locator('main[data-panel="remove-music"]');
-  await expect(panel.getByRole("button", { name: "Choose file", exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Choose a recording", exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Try a sample", exact: true })).toBeVisible();
 
   await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
@@ -147,6 +147,55 @@ test("@remove-music a center-only recording survives in the two saved stereo ste
   }
 });
 
+test("@remove-music finished tracks are not lost to a second file, Start over or a reload until both are saved", async ({ page }) => {
+  await routeMusicWorker(page);
+  await page.goto("/remove-music");
+  const panel = page.locator('main[data-panel="remove-music"]');
+  const button = name => panel.getByRole("button", { name, exact: true });
+  const samples = Int16Array.from({ length: 44100 * 2 }, (_, i) => Math.round(4000 * Math.sin(i / 23)));
+  const recording = name => ({ name, mimeType: "audio/wav",
+    buffer: Buffer.concat([Buffer.from(wavHeader(samples.byteLength, 44100, 2)), Buffer.from(samples.buffer)]) });
+  const choose = name => panel.locator("input[type=file]").setInputFiles(recording(name));
+  const done = async name => {
+    await expect(panel.locator(".filename")).toHaveText(name);
+    await expect(button("Cancel")).toBeHidden({ timeout: 30_000 });
+    await expect(button("Save music WAV")).toBeEnabled();
+  };
+  await choose("first.wav");
+  await done("first.wav");
+  const ask = page.locator("dialog[open]");
+  await choose("second.wav");
+  await expect(ask).toContainText("Replace these tracks? Save them first to keep them.");
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await button("Start over").click();
+  await expect(ask).toContainText("Start over and lose these tracks?");
+  await ask.getByRole("button", { name: "Keep these", exact: true }).click();
+  await done("first.wav");
+
+  // The press above lets the browser show its own question. Staying keeps the tracks.
+  const asked = page.waitForEvent("dialog");
+  const leaving = page.evaluate(() => { setTimeout(() => location.reload()); });
+  const question = await asked;
+  expect(question.type()).toBe("beforeunload");
+  await question.dismiss();
+  await leaving;
+  await done("first.wav");
+
+  await download(page, button("Save voice WAV"), /^first-voice\.wav$/);
+  await download(page, button("Save music WAV"), /^first-music\.wav$/);
+  let nagged = 0;
+  page.on("dialog", dialog => { nagged++; dialog.accept(); });
+  await choose("second.wav");
+  await expect(ask).toHaveCount(0);
+  await done("second.wav");
+  await download(page, button("Save voice WAV"), /^second-voice\.wav$/);
+  await download(page, button("Save music WAV"), /^second-music\.wav$/);
+  await page.reload();
+  await expect(button("Try a sample")).toBeVisible();
+  expect(nagged).toBe(0);
+});
+
 test("Voice goes through cleanup to a checked transcript without cutting pauses", {
   tag: ["@remove-music", "@clean-audio", "@transcribe"],
 }, async ({ page }) => {
@@ -166,7 +215,6 @@ test("Voice goes through cleanup to a checked transcript without cutting pauses"
   await expect(button(clean, "Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 120_000 });
   const cleaned = await download(page, button(clean, "Save clean WAV"), /story-voice-clean\.wav$/);
   expect(wav(cleaned)).toBeCloseTo(wav(voice), 3);
-  await clean.getByText("More options", { exact: true }).click();
   await button(clean, "Transcribe").click();
   const output = page.locator("#tx-output");
   await expect(output).toContainText(/red kite/i, { timeout: 120_000 });
@@ -250,7 +298,7 @@ test("Remove Background Music decodes non-44.1 kHz WAV responsively and cancels 
   const cancelBtn = panel.getByRole("button", { name: "Cancel", exact: true });
   await expect(cancelBtn).toBeVisible({ timeout: 10_000 });
   await cancelBtn.click();
-  await expect(panel.getByRole("button", { name: "Choose file", exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByRole("button", { name: "Choose a recording", exact: true })).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByRole("button", { name: "Voice only", exact: true })).toHaveCount(0);
 
   // 2. Re-upload jfk.wav with immediate stub completion and verify exact 11.0s (485,100 frames) decode.

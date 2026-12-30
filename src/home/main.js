@@ -3,7 +3,7 @@ import { mountCards } from './chapters/justin/cards.js';
 import { mountMascot } from './chapters/justin/mascot.js';
 import { createSound } from './engine/sound.js';
 import { clamp } from './engine/ease.js';
-import { appear, dissolve, watchIn, wipe } from './engine/dither.js';
+import { appear, dissolve, wipe } from './engine/dither.js';
 import setUpHeader from './parts/header/index.js';
 import setUpSlots from './parts/slots.js';
 import setUpCopy from './parts/copy.js';
@@ -153,7 +153,6 @@ if (S) {
   S.prepare = prepare;
 }
 if (S) {
-  watchIn();
   // CSS cursors should only tick while the typing is on screen.
   const typing = new IntersectionObserver(entries => {
     for (const entry of entries) entry.target.classList.toggle('typing-visible', entry.isIntersecting);
@@ -199,7 +198,6 @@ const first = () => {
       const keyboard = root.classList.contains('keys') && $('#gate').contains(document.activeElement);
       root.classList.remove('intro', 'playing', 'hush', 'lock');
       if (keyboard) $('#pull').focus({ preventScroll: true });
-      ['.pitch h1', '.pitch p', '.pitch .row'].forEach((q, i) => appear($(q), { delay: 150 + i * 160, ms: 460 }));
     },
     end: () => { root.classList.remove('lock'); S.prepare(); },
   });

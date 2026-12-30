@@ -2,8 +2,9 @@
 // release, is checked against origins.json and is kept in Cache Storage.
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/reframe-video/origins.json
 import { cachedModel } from "../cached-model.js";
-import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
-import { borrowedAsset } from "../origin-assets.js";
+import { originUrlOf } from "../delivery-policy.js";
+import { tidyBlocks } from "../kept-parts.js";
+import { borrowedAsset, targetsFor } from "../origin-assets.js";
 import { videoBucket } from "../model-storage.js";
 import { LR_ASD_CACHE, download, fault, loadLrAsd } from "./lr-asd.js";
 import origins from "./origins.json" with { type: "json" };
@@ -27,7 +28,7 @@ function locate([key, name]) {
   const file = entry.files[name];
   return {
     url: originUrlOf(key, entry, name),
-    targets: buildTargetPlan({ key, entry, fileName: name, file, mirrored: false }),
+    targets: targetsFor(key, entry, name),
     file,
   };
 }
@@ -61,11 +62,11 @@ async function backOnline(signal) {
   return !offline();
 }
 
-async function fetchFile(url, file, signal, report) {
+async function fetchFile(targets, file, signal, report, keep) {
   let most = 0, before = 0, busy = 0;
   for (;;) {
     try {
-      return await download(url, file, signal, fraction => { most = Math.max(most, fraction); report(fraction); });
+      return await download(targets, file, signal, fraction => { most = Math.max(most, fraction); report(fraction); }, keep);
     } catch (error) {
       signal?.throwIfAborted();
       if (BUSY.includes(error.status) && busy < WAITS.length) await pause(WAITS[busy++], signal);
@@ -99,6 +100,7 @@ export async function fetchReframeAsset(path, signal, progress, note) {
   // Never fetch bytes that cannot be checked.
   if (!globalThis.crypto?.subtle) throw fault("Model download cannot be verified without Web Crypto", "not_supported");
   const { url, targets, file } = locate(SOURCES[path]);
+  tidyBlocks(REFRAME_CACHE, REFRAME_ASSETS.map(asset => asset.url));
   let shown = -1;
   // Large files arrive in thousands of pieces. Half a percent is a visible step.
   const report = fraction => { if (fraction >= 1 || fraction - shown >= 0.005) progress?.(shown = fraction); };
@@ -107,7 +109,7 @@ export async function fetchReframeAsset(path, signal, progress, note) {
   // Checks a saved copy, and deletes and replaces a damaged one.
   const bytes = await cachedModel(url, integrity, file.bytes, signal,
     async () => (path === "silero.onnx" && await borrowedAsset(videoBucket, url, file)) ||
-      fetchFile(targets, file, signal, fraction => report(fraction * 0.99)), REFRAME_CACHE, note);
+      fetchFile(targets, file, signal, fraction => report(fraction * 0.99), { bucket: REFRAME_CACHE, url }), REFRAME_CACHE, note);
   signal?.throwIfAborted();
   report(1);
   return bytes;

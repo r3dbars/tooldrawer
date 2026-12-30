@@ -3,10 +3,11 @@
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/edit-video/origins.json
 import { cachedModel } from "../cached-model.js";
 import { modelCacheParts } from "../model-cache-parts.js";
-import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
+import { originUrlOf } from "../delivery-policy.js";
 import { CLARITY_BYTES, CLARITY_URL, loadClarity } from "./clarity.js";
 import { download, fault } from "./download.js";
-import { borrowedAsset } from "../origin-assets.js";
+import { tidyBlocks } from "../kept-parts.js";
+import { borrowedAsset, targetsFor } from "../origin-assets.js";
 import { reframeBucket } from "../model-storage.js";
 import origins from "./origins.json" with { type: "json" };
 export { default as clarityOrigin } from "./clarity-origin.json" with { type: "json" };
@@ -41,7 +42,7 @@ function locate([key, name, member]) {
     name,
     entry,
     url: originUrlOf(key, entry, name),
-    targets: buildTargetPlan({ key, entry, fileName: name, file, mirrored: false }),
+    targets: targetsFor(key, entry, name),
     file,
     member,
   };
@@ -72,6 +73,7 @@ export async function fetchVideoAsset(path, signal, progress, note) {
   // Never fetch bytes that cannot be checked.
   if (!globalThis.crypto?.subtle) throw fault("Model download cannot be verified without Web Crypto", "not_supported");
   const { url, targets, file, member } = locate(SOURCES[path]);
+  tidyBlocks(VIDEO_CACHE, VIDEO_ASSETS.map(asset => asset.url));
   let shown = -1;
   // Large files arrive in thousands of pieces. Half a percent is a visible step.
   const report = fraction => { if (fraction >= 1 || fraction - shown >= 0.005) progress?.(shown = fraction); };
@@ -80,7 +82,7 @@ export async function fetchVideoAsset(path, signal, progress, note) {
   // Checks a saved copy, and deletes and replaces a damaged one.
   const bytes = await cachedModel(url, integrity, file.bytes, signal,
     async () => (path === "silero.onnx" && await borrowedAsset(reframeBucket, url, file)) ||
-      download(targets, file, signal, fraction => report(fraction * 0.99)), VIDEO_CACHE, note,
+      download(targets, file, signal, fraction => report(fraction * 0.99), { bucket: VIDEO_CACHE, url }), VIDEO_CACHE, note,
     VIDEO_ASSETS.find(asset => asset.path === path).cacheParts);
   signal?.throwIfAborted();
   const result = member ? await unzip(bytes, member) : bytes;

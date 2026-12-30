@@ -1,0 +1,4 @@
+#td-panel-diagnostics{margin:0 var(--pad) 12px;font-size:14px;line-height:1.45}
+#td-panel-diagnostics summary{padding:10px 0}
+#td-panel-diagnostics button{display:block;width:100%;min-height:46px;margin:10px 0 4px;border:0;border-radius:12px;background:var(--text);color:var(--card);font:inherit;font-weight:560;cursor:pointer;touch-action:manipulation}
+#td-panel-diagnostics [role=status]{text-align:center;font-size:13px}

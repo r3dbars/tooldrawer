@@ -81,7 +81,7 @@ Run `npm run dev`. Use light and dark, phone and desktop widths, mouse, keyboard
 - [ ] **/edit-video** Try the sample in desktop Chrome. Press **Remove fillers** and **Shorten pauses**, then play across each cut. No other word is clipped, and the saved video is shorter.
 - [ ] **/add-captions** Correct a word and change the style. The saved video shows both, and the last line is still in time.
 - [ ] **/reframe-video** The frame follows the person talking. Pick another person in one section. The saved video is vertical and as long as the original.
-- [ ] **/find-moments** Find the red sneaker in the sample. Check the saved frame against playback and the ranked time in the JSON.
+- [ ] **/find-moments** Find the red sneaker in the sample. Check the saved frame against playback and the ranked time in Save list.
 - [ ] **/identify-speakers** Rename one voice. Check the saved labels and turn times against both voices in the recording.
 - [ ] **/remove-music** Save both tracks. Listen for clear words in the voice WAV and for speech leaking into the music WAV.
 

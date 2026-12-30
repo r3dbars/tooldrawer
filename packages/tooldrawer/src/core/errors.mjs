@@ -86,12 +86,15 @@ export const missingRuntime = (name, file) =>
     hint: IN_CHECKOUT ? "Run `npm run build:video-cli`." : "Reinstall the tooldrawer package.",
   }), { errCode: "module_load_failed" });
 
+const DISK_FULL = new Set(["ENOSPC", "EDQUOT"]);
+const SPACE_HINT = "Free up space or choose another drive, then try again.";
+
 export function serializeError(err) {
   if (err instanceof ToolError) {
     const error = {
       code: err.code || "error",
       message: err.message || "Unknown error",
-      hint: err.hint ?? null,
+      hint: err.hint ?? (DISK_FULL.has(err.code) ? SPACE_HINT : null),
       exitCode: Number.isInteger(err.exitCode) ? err.exitCode : EXIT_CODES.ERROR,
     };
     if (err.details !== undefined) error.details = err.details;
@@ -105,8 +108,10 @@ export function serializeError(err) {
       : typeof err.code === "string" && err.code
         ? err.code
         : "error";
-    const message = err.message ? String(err.message) : String(err);
-    const hint = typeof err.hint === "string" ? err.hint : null;
+    // The system's own words for a full drive help nobody. The code stays for agents.
+    const full = DISK_FULL.has(code);
+    const message = full ? "There is not enough space to save this file." : err.message ? String(err.message) : String(err);
+    const hint = typeof err.hint === "string" ? err.hint : full ? SPACE_HINT : null;
     const exitCode = Number.isInteger(err.exitCode) ? err.exitCode : EXIT_CODES.ERROR;
     return {
       ok: false,

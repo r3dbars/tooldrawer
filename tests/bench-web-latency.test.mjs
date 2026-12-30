@@ -109,7 +109,7 @@ test("only usable results count, with separate playback and save times", () => {
   assert.equal(check("voice").exportMs, 30);
   for (const [id, label] of [["cutout", "Save transparent PNG"], ["clean-audio", "Save clean WAV"], ["upscale", "Save PNG"]]) {
     const save = button(label);
-    nodes[`main[data-panel="${id}"]`] = { querySelectorAll: () => [button("Retry"), save] };
+    nodes[`main[data-panel="${id}"]`] = { querySelectorAll: () => [button("Upscale again"), save] };
     assert.equal(check(id).ms, 30);
     save.getClientRects = () => [];
     assert.equal(check(id), false);

@@ -225,3 +225,28 @@ test("a fresh listing is required and repair cannot target an arbitrary key or a
   assert.deepEqual(f.writes, []);
   assert.deepEqual(f.requests, []);
 });
+
+test("a full cache reports quota and retry after reopening writes only the unfinished file", async t => {
+  const f = fixture(t);
+  const [, second, last] = f.urls;
+  f.saved.delete(second);
+  f.saved.delete(last);
+  const put = f.cache.put;
+  f.cache.put = (url, value) => {
+    if (url === last) throw new DOMException("private detail", "QuotaExceededError");
+    put(url, value);
+  };
+  await f.listLocalModels();
+  await assert.rejects(f.repairModel("transcribe"), error =>
+    error.code === "quota_exceeded" && !error.message.includes("private"));
+  assert.deepEqual(f.writes, [second]);
+  assert.equal(await f.saved.get(second).clone().text(), f.data[1]);
+  f.cache.put = put;
+  const reopened = createModelStorage(f.options);
+  const state = async () => (await reopened.listLocalModels()).find(row => row.id === "transcribe").state;
+  assert.equal(await state(), "partial");
+  assert.deepEqual(await reopened.repairModel("transcribe"), { repaired: 1, checked: 3 });
+  assert.equal(await state(), "ready");
+  assert.deepEqual(f.writes, [second, last]);
+  assert.deepEqual(await Promise.all(f.urls.map(url => f.saved.get(url).clone().text())), f.data);
+});

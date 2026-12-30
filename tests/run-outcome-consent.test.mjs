@@ -35,6 +35,12 @@ test("a card tells the chat how a run ended, until the person turns Card diagnos
   const box = settings.children.find(c => c.tag === "label").children.find(c => c.tag === "input");
 
   metrics.begin("voice", "script")("ready");
+  // No ticket means neither take has a telemetry run ID. The chat still
+  // needs to distinguish the pending save from an identical new outcome.
+  const firstSave = metrics.outcome("export", "voice");
+  firstSave("requested", { format: "audio" });
+  metrics.begin("voice", "script")("ready");
+  firstSave("host_confirmed");
   await settle();
   assert.equal(sent.length, 1);
   assert.equal(sent[0].tool, "voice");

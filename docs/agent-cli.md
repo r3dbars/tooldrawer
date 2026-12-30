@@ -249,6 +249,8 @@ npm ci --prefix packages/tooldrawer
 node packages/tooldrawer/bin/tooldrawer.mjs --help
 ```
 
+For video tools and `remove-music`, build the runtime files from the repository root. Run `npm ci` there if you haven’t installed the root dependencies yet, then run `npm run build:video-cli`. Skip this step if you already ran `npm run build:ui` or `npm run dev`.
+
 For Remove Fillers & Pauses, [prepare the speech models](#remove-fillers-and-pauses-locally).
 
 Then replace `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp` with:
@@ -521,6 +523,8 @@ Save transcripts as UTF-8. Add Captions and Identify Speakers also read UTF-16 w
 
 Use `--position top`, `center` or `bottom` for a fixed placement, or leave it on `auto` and provide a layout file for split scenes. Without a layout file, the FFmpeg path checks portrait footage for the dark divider drawn by Reframe Video and centers the captions there. This heuristic can miss other layouts. It does not detect faces.
 
+From 0.12.0, on a picture wider than it is tall, `auto` and `bottom` put the words near the bottom edge, below the mouth of someone close to the camera. Upright and square pictures keep them higher, clear of the buttons that phone apps draw there. Every placement moves in just enough to keep the whole caption in the picture.
+
 The local MCP equivalent uses `transcribe` with `wordTimestamps: true` and `outputPath` ending in .json, followed by `add_captions` with `wordsPath`. Get the complete argument schemas with `tooldrawer capabilities --json`. A normal receipt omits the spoken text. `--progress-json` on add-captions writes progress events to stderr with a fraction between 0 and 1.
 
 Word timing uses the same pinned speech model as Add Captions. By default the native runtime saves compressed recognized words under `caption-analysis` in the local model cache. This contains private speech. Use `--no-cache` or MCP `cache: false` to bypass reading and writing those entries. Supplied corrections stay out of the cache. `tooldrawer cache clear` removes both analyses and models. Use `TOOLDRAWER_CACHE_DIR` for a dedicated cache and `TMPDIR` for temporary frames on Unix.
@@ -561,6 +565,8 @@ The first MCP call to a tool can take longer than the client waits, because it d
 A client that shows progress can wait as long as the job takes, because the message says how far it is (`Preparing audio: 12 of 45`). Some clients give up after 60 seconds. The server keeps each finished sentence or stretch of recording in memory for 10 minutes, so the same call again continues where the last one stopped. This covers `speak` and `transcribe`. Nothing kept this way is written to disk. A repeated `transcribe` reads the recording again from the start, about 5 seconds for each hour of WAV on an M5 Max, so pass a recording of many hours in parts to a client that ignores progress.
 
 `--speed` (MCP `speed`) runs from 0.5 to 2. For clearer speech, stay between 0.75 and 1.5. Above 1, ToolDrawer reads the sentence at normal speed and then shortens the audio at the same pitch. This helps preserve short sounds and works without ffmpeg.
+
+From 0.12.0, each of the eight voices has a fixed gain to reduce volume jumps when switching voices. The website and the chat card use the same levels.
 
 The voice reads English. Words in another script are left out and `warning` says so. With `--full` it also names the first three, as the note on the website does. A script with nothing it can read is refused (`invalid_input`). Accents, currency signs and emoji are fine.
 
@@ -839,6 +845,8 @@ The command above returns a [short receipt](#short-replies-for-saved-files) with
   "sha256": "..."
 }
 ```
+
+`durationSec` is how long the new video plays, to the end of its picture or sound, whichever is later. With `--analyze-only` it is the original's length.
 
 A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each scene with its number, timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people` (`speaking` is `null` when it was not checked, for example with one face in the picture), planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
 

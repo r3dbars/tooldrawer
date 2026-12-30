@@ -49,8 +49,11 @@ async function enlarge(page) {
   await studio.locator('input[type="file"]').setInputFiles(await photo(page));
   const save = studio.getByRole("button", { name: "Save PNG", exact: true });
   await expect(save).toBeEnabled({ timeout: 150_000 });
+  // On this phone 600 px goes into 332, less than a computer gives it, so the detail opens in view at 4×.
+  expect(await studio.locator(".compare-frame").evaluate(e => e.offsetWidth)).toBe(332);
+  await expect(studio.getByLabel("Zoom level")).toHaveText("4×");
   const png = await download(page, save, /\.png$/);
-  await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+  await expect(studio.getByRole("button", { name: / again$/ })).toBeHidden();
   return png.toString("base64");
 }
 // Compare saved pictures level by level, where they are not clear.

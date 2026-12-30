@@ -1,6 +1,9 @@
 // Shared steps for Edit Video browser runs, on the website and in a chat card.
 // The built-in sample is a spoken update with two "ums" and a two-second pause
 // (src/tools/edit-video/sample.js), so both cleanup buttons have work to do.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect } from "@playwright/test";
 
 // The first run can download about 580 MB, then reads the words on the CPU. A card has one thread.
@@ -80,17 +83,35 @@ export async function savedLength(panel) {
   return Number(minutes) * 60 + Number(seconds);
 }
 
+// Base64 of a 75 MiB file already fills Chromium's 100 MiB DevTools pipe.
+// A detached file input gives both decoders the same bytes without touching the editor.
+export async function withVideoFile(page, bytes, read) {
+  const dir = await mkdtemp(join(tmpdir(), "td-video-"));
+  try {
+    const path = join(dir, Buffer.from(bytes.subarray(4, 8)).toString("latin1") === "ftyp" ? "saved.mp4" : "saved.webm");
+    await writeFile(path, bytes);
+    const input = await page.evaluateHandle(() => Object.assign(document.createElement("input"), { type: "file" }));
+    try {
+      await input.setInputFiles(path);
+      return await read(input);
+    } finally { await input.dispose(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 // Reopen a saved video with the browser's own decoders, apart from the editor. `quiet` is the
 // longest silence between the first and last sound, `contrast` the spread of gray levels in the
 // middle frame (0 for a blank one). Decoding needs no network.
 export function videoStats(page, bytes) {
-  return page.evaluate(async data => {
-    const raw = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-    const mp4 = String.fromCharCode(...raw.subarray(4, 8)) === "ftyp";
+  return withVideoFile(page, bytes, browserVideoStats);
+}
+
+export function browserVideoStats(input) {
+  return input.evaluate(async node => {
+    const file = node.files[0], mp4 = file.name.endsWith(".mp4");
     const video = document.createElement("video");
     video.muted = true;
     video.preload = "auto";
-    const url = URL.createObjectURL(new Blob([raw], { type: mp4 ? "video/mp4" : "video/webm" }));
+    const url = URL.createObjectURL(file);
     const event = (name, start) => new Promise((resolve, reject) => {
       video.addEventListener(name, resolve, { once: true });
       video.addEventListener("error", () => reject(Error("The saved video does not open")), { once: true });
@@ -106,7 +127,7 @@ export function videoStats(page, bytes) {
       for (let i = 0; i < px.length; i += 4) gray.push((px[i] + px[i + 1] + px[i + 2]) / 3);
       const mean = gray.reduce((a, b) => a + b) / gray.length;
       const contrast = Math.sqrt(gray.reduce((a, b) => a + (b - mean) ** 2, 0) / gray.length);
-      const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(raw.buffer);
+      const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await file.arrayBuffer());
       const pcm = sound.getChannelData(0), step = 960; // 20 ms
       let last = -1, quiet = 0, loud = 0;
       for (let i = 0; i + step <= pcm.length; i += step) {
@@ -122,7 +143,7 @@ export function videoStats(page, bytes) {
       video.removeAttribute("src");
       URL.revokeObjectURL(url);
     }
-  }, bytes.toString("base64"));
+  });
 }
 
 // The saved file is the edit: shorter than the original, as long as the panel says, with a

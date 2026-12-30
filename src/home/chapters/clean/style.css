@@ -11,13 +11,13 @@
 /* The silence before and after the recording runs on to both sides of the screen. The same dots, painted. */
 .clean .wave::before,.clean .wave::after{--dot:calc((var(--step) - var(--gap))/2);content:"";flex:none;width:calc(12*var(--step));height:calc(2*var(--dot));background:radial-gradient(circle at var(--dot) 50%,var(--ink) calc(var(--dot) - .5px),transparent var(--dot)) 0 0/var(--step) 100% repeat-x}
 
-.clean .tags{flex:none;display:flex;justify-content:space-between;align-items:center;max-width:none;min-height:34px;margin-top:var(--v);padding-inline:var(--edge);white-space:nowrap;font-size:clamp(15px,calc(1.250*var(--v)),24px);color:#c6c8d2}
+.clean .tags{flex:none;display:flex;justify-content:space-between;align-items:center;max-width:none;min-height:34px;margin-top:var(--v);padding-inline:var(--edge);white-space:nowrap;font-size:clamp(14px,calc(1.250*var(--v)),24px);color:#c6c8d2}
 .clean .tags.turned{flex-direction:row-reverse}
 .clean .tags b{color:var(--ink);font-weight:560}
 /* Between the two labels: what he says while the recording plays, one sentence at a time, and before and after that the tip. */
 .clean .talk{position:absolute;left:50%;bottom:0;translate:-50% 0;width:max-content;line-height:34px}
 .clean :is(.talk,.said){display:grid;justify-items:center}.clean :is(.tip,.said,.said li){grid-area:1/1}
-.clean .said{font-size:clamp(18px,1.800vw,30px);letter-spacing:-.03em}.clean .tip{font-size:clamp(15px,calc(1.250*var(--v)),24px);letter-spacing:-.005em;color:var(--dim)}
+.clean .said{font-size:clamp(18px,1.800vw,30px);letter-spacing:-.03em}.clean .tip{font-size:clamp(14px,calc(1.250*var(--v)),24px);letter-spacing:-.005em;color:var(--dim)}
 
 /* A hand can push the brush from anywhere on the wave, or pick it up where it lies. */
 .clean .grip{position:absolute;left:0;right:0;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:grab}
@@ -36,7 +36,7 @@
 .clean .switch{display:flex;padding:0 3px;border-radius:15px;background:var(--panel2)}
 /* Black and white change at once, only the front moves. Halfway, both would be gray on gray. */
 .clean .switch .pick{background:none;padding:0 20px;transition:translate .24s var(--ease),box-shadow .24s var(--ease)}
-.clean .switch .pick[aria-pressed=true]{background:var(--ink)}
+.clean .switch .pick[aria-pressed=true]{background:#343744;color:var(--ink)}
 
 /* The link is 35px tall. This makes the part you can press 47px. */
 .clean .go::before{content:"";position:absolute;inset:-6px 0}
@@ -49,10 +49,10 @@
   .clean .wave i{--high:var(--t)}.clean .wave i:nth-child(even){display:none}
   .clean .tags{margin-top:calc(3.400*var(--v));min-height:24px}
   .clean .talk{position:static;translate:none;flex:none;width:auto;margin:6px var(--edge) 0}.clean :is(.talk,.said){justify-items:start}
-  .clean .said{font-size:clamp(17px,2.700vw,26px);line-height:1.350;min-height:2.700em}.clean .said li{text-wrap:balance}.clean .tip{line-height:1.350}
+  .clean .said{font-size:clamp(16px,2.700vw,26px);line-height:1.350;min-height:2.700em}.clean .said li{text-wrap:balance}.clean .tip{line-height:1.350}
 }
 @media(min-width:700px){.clean .foot>:first-child{flex:1}.clean .foot .small{max-width:none;text-wrap:balance}.clean .hear{flex:none}}
-@media(min-width:2000px){.clean .switch{border-radius:19px}.clean .switch .pick{font-size:21px;min-height:64px;padding-inline:26px;border-radius:18px}}
+@media(min-width:2000px){.clean .switch{border-radius:19px}.clean .switch .pick{font-size:20px;min-height:64px;padding-inline:26px;border-radius:18px}}
 @media(max-width:699px){.clean .hear{flex-direction:row;justify-content:flex-start;gap:12px}.clean .foot .small{max-width:none}}
 /* The smallest phones: everything a little closer together, and the wave gets the room of the small print. */
 @media(max-width:349px){.clean :is(.tags,.tip){font-size:13px}.clean .hear{gap:8px}.clean .hear .btn{min-width:7em;padding:0 12px}.clean .switch .pick{padding:0 13px}}
@@ -72,4 +72,4 @@
 :is(.flat,html:not(.js)) .clean .wave i:nth-child(-n+54){--high:var(--n);background:var(--blue)}
 :is(.flat,html:not(.js)) .clean .wave::before{visibility:hidden}
 /* The smallest phones on their side: the link keeps to one line, and the tip makes room for the two labels. */
-@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:639px){.clean>.pin{min-height:max(310px,100svh)}.clean h2{margin-top:86px}.clean .go{white-space:nowrap;font-size:15px}.clean>.pin>.foot{gap:18px}.clean .hear{gap:10px}.clean .hear .btn{min-width:7em;padding:0 14px}.clean .switch .pick{padding:0 14px}.clean .tip{display:none}}
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:639px){.clean>.pin{min-height:max(310px,100svh)}.clean h2{margin-top:86px}.clean .go{white-space:nowrap;font-size:14px}.clean>.pin>.foot{gap:18px}.clean .hear{gap:10px}.clean .hear .btn{min-width:7em;padding:0 14px}.clean .switch .pick{padding:0 14px}.clean .tip{display:none}}

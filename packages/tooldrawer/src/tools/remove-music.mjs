@@ -9,6 +9,7 @@ import { extname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { noSamples } from "../core/audio.mjs";
 import { inputError } from "../core/errors.mjs";
+import { foundMusic } from "../core/found-music.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, withOutputGroup } from "../core/io.mjs";
 import {
   expandOriginModels,
@@ -425,11 +426,6 @@ export async function removeMusic({
       }
       return { primary, music };
     });
-  } catch (err) {
-    if (err?.code === "ENOSPC" || err?.code === "EDQUOT") {
-      err.hint ??= "Free up disk space or choose another drive, then try again.";
-    }
-    throw err;
   } finally {
     await queue.close();
     await audioStream.close?.();
@@ -449,7 +445,7 @@ export async function removeMusic({
     sampleRate,
   });
 
-  onProgress({ stage: "done", message: "Background music removed", progress: 1 });
+  onProgress({ stage: "done", message: foundMusic(metrics) ? "Background music removed" : "Saved", progress: 1 });
 
   return {
     tool: TOOL_ID,

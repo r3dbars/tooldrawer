@@ -9,7 +9,7 @@ import { handheld } from "../device.js";
 import { libraryName } from "../video-libraries.js";
 
 const RATE = 16000;
-const LOADING = "Loading the speech model in your browser";
+const LOADING = "Preparing model…", DOWNLOADING = "Downloading model…";
 
 // Everything the transcriber may ask for. It probes for optional files too, and
 // anything missing from this list is answered with a 404 instead of a request.
@@ -111,7 +111,7 @@ async function prepare({ base, fetchAsset, runtime, wasm, note, wordsOnly }, pos
     if (share < 1 && share - shown < 0.005) return;
     if (share <= shown) return;
     shown = share;
-    post({ type: "progress", fraction: 0.01 + 0.06 * share, label: LOADING,
+    post({ type: "progress", fraction: 0.01 + 0.06 * share, label: downloading && share < 1 ? DOWNLOADING : LOADING,
       ...(downloading && { transfer: { received: Math.round(sum * 1e6), total: Math.round(total * 1e6) } }) });
   }
   // assets.js says whether each file was saved, and when browser storage failed.
@@ -119,7 +119,12 @@ async function prepare({ base, fetchAsset, runtime, wasm, note, wordsOnly }, pos
   function noted(model, { kind, stage, err } = {}) {
     if (kind === "error") return note({ model, warning: stage, name: err?.name, code: err?.code });
     if (stage !== "cache_miss") return;
-    downloading = true;
+    if (!downloading) {
+      // Say so now. The first bytes can take a while.
+      downloading = true;
+      shown = -1;
+      report();
+    }
     if (missed.has(model)) return;
     missed.add(model);
     if (model === "speech") note({ model, stage });

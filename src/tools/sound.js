@@ -1,10 +1,12 @@
-import { mixRecording } from "./stereo-pair.js";
-import { audioFallback, mayBeMp4, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { mixRecording, twoSides } from "./stereo-pair.js";
+import { NO_AUDIO_TRACK } from "./check-text.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
-import { AUDIO_ADVICE, recordingHeaderProblem, wavProblem } from "./wav-input.js";
+import { AUDIO_ADVICE, mayBeMp4, recordingHeaderProblem, rescueAudio, wavProblem } from "./wav-input.js";
 import { resultFile } from "./next-steps.js";
-import { el, line, button, nextTask, outputName, save } from "./controls.js";
+import { el, line, button, nextTask, save } from "./controls.js";
+import { outputName } from "./output-name.js";
+import { askBeforeLeaving } from "./leaving.js";
 import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
 import { voiceMix } from "./voice-mix.js";
@@ -12,6 +14,7 @@ import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/
 import { drawerDiagnostic, modelLabels } from "../telemetry/vocab.js";
 import { markReported } from "../telemetry/reported.js";
 import { actionKey } from "../ui/components/controls.js";
+import { formatTime } from "../ui/components/clock.js";
 import { deliveredImport, forgetImport } from "./verified-import.js";
 import { loadDenoiser } from "./denoise-simd.js";
 import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB } from "./limits.js";
@@ -132,7 +135,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   let mode = "clean";
   let playing = false, ended = false, offset = 0, startCtxTime = 0, speed = 1, gen = 0;
 
-  const durationFor = (m) => stored ? (stored.clean.file.size - 44) / (rate * 2) : (m === "shortened" && shortSamples ? shortSamples.length : cleanSamples.length) / rate;
+  const durationFor = (m) => stored ? stored[m].seconds : (m === "shortened" && shortSamples ? shortSamples.length : cleanSamples.length) / rate;
   const currentTime = () => {
     const dur = durationFor(mode);
     if (!playing || !audioCtx) return Math.min(dur, Math.max(0, offset));
@@ -166,7 +169,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
         g.gain.value = v;
         splitter.connect(g, ch);
         g.connect(audioCtx.destination);
-        return g.gain;
+        return g;
       });
     }
     if (!stored && !pairBuf) {
@@ -182,7 +185,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
         pairBuf.copyToChannel(matched, 1);
       }
     }
-    if (mode === "shortened" && shortSamples && (!shortBuf || shortBuf.length !== shortSamples.length)) {
+    if (!stored && mode === "shortened" && shortSamples && (!shortBuf || shortBuf.length !== shortSamples.length)) {
       shortBuf = audioCtx.createBuffer(1, shortSamples.length, rate);
       shortBuf.copyToChannel(shortSamples, 0);
     }
@@ -190,7 +193,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   const setGains = (channel) => {
     if (!gains || !audioCtx) return;
     const now = audioCtx.currentTime;
-    gains.forEach((g, i) => {
+    gains.forEach(({ gain: g }, i) => {
       const target = Number(channel === i);
       if (!playing) g.setValueAtTime(target, now);
       else g.setTargetAtTime(target, now, 0.003);
@@ -200,7 +203,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
     if (stored) {
       setGains(mode === "original" ? 1 : 0);
       startCtxTime = audioCtx.currentTime;
-      source = stored.stream(audioCtx, splitter, offset, () => {
+      source = stored.stream(audioCtx, gains, mode, offset, () => {
         if (myGen !== gen || !playing) return;
         offset = durationFor(mode);
         playing = false;
@@ -451,7 +454,8 @@ function comparison(ctx, player, clean, original, originalGain = 1) {
 export const MAX_AUDIO_FILE_BYTES = MAX_BROWSER_AUDIO_MB * 1024 * 1024;
 // A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
 // holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
-export async function mono(file, rate, maxSeconds = Infinity, tooLong, signal) {
+// With `stereo`, a recording with two different sides comes back as its decoded buffer.
+export async function mono(file, rate, maxSeconds = Infinity, tooLong, signal, stereo) {
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
     throw Object.assign(new Error(`Choose a file under ${MAX_BROWSER_AUDIO_MB} MB to open on this device.`), { code: "too_large" });
@@ -474,7 +478,7 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong, signal) {
       // normal decoding never doubles the file buffer in memory.
       const retry = await file.arrayBuffer().catch(() => null);
       signal?.throwIfAborted();
-      const adts = retry ? audioFallback(retry) : null;
+      const adts = retry ? await rescueAudio(retry, { signal }) : null;
       if (!adts) throw decodeError;
       buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(adts);
     }
@@ -489,10 +493,11 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong, signal) {
   signal?.throwIfAborted();
   if (buffer.length > rate * maxSeconds) throw Object.assign(new Error(tooLong), { code: "too_large" });
   try {
-    return await mixRecording(buffer, async () => {
+    const pause = async () => {
       await nextTask();
       signal?.throwIfAborted();
-    });
+    };
+    return stereo && await twoSides(buffer, pause) ? buffer : await mixRecording(buffer, pause);
   } catch (error) {
     signal?.throwIfAborted();
     reportError("input_decode", drawerDiagnostic(error));
@@ -528,7 +533,7 @@ async function loadNoiseModel(ctx) {
     timer.mark("fetch_start");
     const { models } = await import("./model-manifest.js");
     const { Rnnoise } = await deliveredImport(models.rnnoise, net, (_, received, total, unpacking) => {
-      if (!ctx.signal.aborted) ctx.status("Loading model…", undefined, { received, total, unpacking });
+      if (!ctx.signal.aborted) ctx.status("Downloading model…", undefined, { received, total, unpacking });
     }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined, ctx.savedOnly);
     timer.mark("fetch_done");
     stage = "model_session";
@@ -651,11 +656,12 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   // Attach the Web Audio fallback before transport() so a CSP-blocked blob:
   // load switches cleanly without emitting a spurious unsupported_format error.
   const fallback = pcmFallback(ctx, player, out, pcm, 48000, originalGain, stored);
-  // The stereo comparison would add 1.38 GB at two hours. Switch between
-  // the existing mono files at the same position for streamed recordings.
+  // One interleaved comparison would add 1.38 GB at two hours. Switch between
+  // the stored files at the same position for long and stereo recordings.
   let mix;
-  // `selected` is the pressed button, `loaded` the version in the player.
-  let shortened, selected = clean, loaded = clean, gone = false;
+  // `selected` is the pressed button, `loaded` the version in the player. `kept` is what
+  // Save and Transcribe use: Original only changes what you hear.
+  let shortened, selected = clean, kept = clean, loaded = clean, gone = false;
   ctx.cleanup?.(() => { gone = true; });
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
@@ -676,6 +682,10 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   function failedNote(message) {
     if (!gone) result.textContent = message;
   }
+  // Safe once the newest version is saved: the shortened one while it is offered, else the cleaned
+  // one. A sample can be made again with one press, and a silent result holds nothing.
+  const saved = new Set();
+  const unsaved = () => !ctx.isSample && !silent && !saved.has(shorter.parentNode ? shortened : clean);
   // Switching back to the same recording must not revive an old save or handoff.
   let selection = 0;
   function currentSelection() {
@@ -683,16 +693,16 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     return () => !gone && !ctx.signal.aborted && version === selection && activation === ctx.activation;
   }
   download.addEventListener("click", async () => {
-    const chosen = selected, current = currentSelection();
+    const chosen = kept, current = currentSelection();
     let file;
-    syncResult(chosen);
+    syncResult(selected);
     try { file = await chosen.file(); } catch {
       if (current()) failedNote("Could not prepare this WAV. Try again.");
       return;
     }
     if (!current()) return;
     report("save_" + chosen.name, chosen.timing());
-    try { await save(file, chosen.filename); } catch {
+    try { if (await save(file, chosen.filename)) saved.add(chosen); } catch {
       if (current()) failedNote("Could not save this WAV. Try again.");
     }
   });
@@ -707,13 +717,14 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
-  const tooLarge = stored && stored.clean.file.size > MAX_FILE_MB * 2 ** 20;
+  // Speech to Text gets one channel when both would be too large.
+  const tooLarge = stored && stored.clean.frames * 2 + 44 > MAX_FILE_MB * 2 ** 20;
   const hint = silent ? "The cleaned track sounds silent. Check Original before saving."
     : tooLarge ? `This WAV is over ${MAX_FILE_MB} MB. Save it and split it into shorter parts to transcribe.` : "";
   const result = el("span", "note", hint);
   result.setAttribute("aria-live", "polite");
   function syncResult(next) {
-    transcribe.disabled = !!transfer || (silent && next !== original);
+    transcribe.disabled = !!transfer || silent;
     if (next === shortened && shortened?.summary) {
       result.textContent = hint ? `${shortened.summary} ${hint}` : shortened.summary;
     } else {
@@ -733,12 +744,15 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     });
   }
   function show(next) {
-    selection++;
-    transfer = null;
     selected = next;
+    if (next !== original && next !== kept) {
+      selection++;
+      transfer = null;
+      kept = next;
+      download.firstChild.textContent = next.label;
+      download.title = next.filename;
+    }
     display.replaceChildren(next.plot);
-    download.firstChild.textContent = next.label;
-    download.title = next.filename;
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
@@ -796,7 +810,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
       let edited;
       const attempt = editing = new AbortController();
       try {
-        edited = await shorten(out, 48000, attempt.signal);
+        edited = await (stored ? stored.shorten(attempt.signal) : shorten(out, 48000, attempt.signal));
       } catch (error) {
         if (attempt.signal.aborted) return;
         reportError("output", error, { tool: CLEAN });
@@ -813,16 +827,18 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
         return;
       }
       shortened = version(audio, "shortened");
-      shortened.summary = removedSeconds.toFixed(1) + " s shorter.";
+      shortened.summary = (removedSeconds < 60 ? removedSeconds.toFixed(1) + " seconds" : formatTime(removedSeconds)) + " shorter.";
     } else report("shorten");
     compare.append(shorter);
     choose(shortened);
-    edit.textContent = "Undo";
+    edit.textContent = "Restore pauses";
     syncResult(shortened);
   });
   const plot = el("div", "plot");
   plot.append(display);
   const deck = transport(player, plot, {
+    // A warning there from the start gets its own line, with room for all of it.
+    note: hint ? null : result,
     holdClock: () => !!pending,
     onControl(action) {
       // Safari needs resume inside the tap, before the asynchronous play event.
@@ -832,29 +848,27 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   });
   if (stored) player.volume = Math.min(1, 1 / originalGain);
   player.src = clean.src = ctx.url(await clean.file());
-  deck.append(result);
-  const more = el("details", "more");
-  more.ontoggle = () => { if (more.open) report("more_opened"); };
+  if (hint) deck.append(result);
   // Streamed results already have a complete WAV. Never re-encode the
-  // waveform peaks or send a shortened edit in place of the selected track.
+  // waveform peaks.
   let transfer;
   function resetTransfer() {
     transfer = null;
-    transcribe.disabled = silent && selected !== original;
+    transcribe.disabled = silent;
   }
   const transcribe = button("Transcribe", async () => {
     if (gone || ctx.signal.aborted || transcribe.disabled) return;
-    const chosen = selected, current = currentSelection();
+    const chosen = kept, current = currentSelection();
     const attempt = transfer = {};
     transcribe.disabled = true;
     try {
-      const file = resultFile(await chosen.file(), chosen.filename);
+      const file = resultFile(await (stored ? stored.speech(chosen.name) : chosen.file()), chosen.filename);
       if (!current()) return;
       if (!file) throw new Error("Missing recording");
       report("transcribe_" + chosen.name, chosen.timing());
       ctx.openLocal("transcribe", file, current);
     } catch {
-      if (current()) result.textContent = "Couldn’t open the recording. Try again or save the WAV.";
+      if (current()) result.textContent = "Could not open the recording. Try again or save the WAV.";
     } finally {
       if (transfer === attempt) resetTransfer();
     }
@@ -865,12 +879,13 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     if (pending) pending.playing = false;
     resetTransfer();
   });
-  const actions = stored ? [] : [edit];
+  const actions = [edit];
   if (typeof ctx.openLocal === "function" && !tooLarge) actions.push(transcribe);
-  if (actions.length) more.append(el("summary", "", "More options"), line(...actions));
   // Time to first value: the cleaned preview is ready to play.
   firstValue(ctx.tool.id, "first_preview", { model_id: "denoise", backend: "wasm" });
-  ctx.show(compare, deck, keys, ...(actions.length ? [more] : []));
+  ctx.guard?.(unsaved);
+  askBeforeLeaving(ctx, unsaved);
+  ctx.show(compare, deck, keys, line(...actions));
 }
 export const CLEAN_MAX_SECONDS = 600;
 export const LONG_CLEAN_SECONDS = MAX_CLEAN_AUDIO_HOURS * 3600;
@@ -927,7 +942,7 @@ export async function soundTool(ctx, file) {
       if (!ctx.isSample && typeof HTMLMediaElement !== "undefined" && await needsStreaming(file, ctx.signal)) return null;
       ctx.signal.throwIfAborted();
       try {
-        const samples = await mono(file, 48000, CLEAN_MAX_SECONDS, `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`, ctx.signal);
+        const samples = await mono(file, 48000, CLEAN_MAX_SECONDS, `This recording is over ${MAX_CLEAN_AUDIO_HOURS} hours. Choose a shorter one, or trim it first.`, ctx.signal, !ctx.isSample);
         // A truncated MP3 can still decode. Even the shorter example has
         // over 4.5 seconds of audio. A person's own file may be short or quiet.
         if (ctx.isSample && (samples.length < 4.5 * 48000 || !samples.some(v => Number.isFinite(v) && Math.abs(v) > 1e-4))) {
@@ -948,13 +963,16 @@ export async function soundTool(ctx, file) {
   const first = firstDenoise ? modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS,
     load: typeof firstDenoise === "string" ? firstDenoise : undefined }) : null;
   firstDenoise = false;
-  if (!pcm) {
+  // Long recordings, and stereo of any length. Each side is cleaned on its own.
+  if (!pcm || pcm.numberOfChannels) {
     const { longClean } = await longDecoder();
     ctx.signal.throwIfAborted();
     const stored = await longClean(ctx, file, model, LONG_CLEAN_SECONDS, nextTask,
-      () => first?.mark("first_infer", { tool: CLEAN }), compareGain);
+      () => first?.mark("first_infer", { tool: CLEAN }), compareGain, pcm);
     ctx.signal.throwIfAborted();
     return showClean(ctx, file.name, stored.clean.peaks, stored.original.peaks, stored.gain, stored.silent, stored);
   }
+  // The site keeps only the files a page has loaded. Have this one ready for a stereo file offline.
+  if (typeof __SITE_BUILD__ !== "undefined") longDecoder().catch(() => {});
   return denoise(ctx, pcm, model, first, file.name);
 }

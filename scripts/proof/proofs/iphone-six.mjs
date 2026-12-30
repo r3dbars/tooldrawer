@@ -128,7 +128,7 @@ export const JUDGE = {
     ];
   },
   "find-moments": r => [
-    check("find-moments: saved JSON with ranked moments", !!r.json?.ok && r.json.count >= 1, "at least 1 ranked moment", r.json),
+    check("find-moments: saved list with ranked moments", r.list?.count >= 1, "at least 1 ranked moment", r.list),
   ],
   "identify-speakers": r => [
     check("identify-speakers: saved JSON with speakers and turns", !!r.json?.ok && r.json.speakers >= 1 && r.json.turns >= 1, "speakers and turns", r.json),

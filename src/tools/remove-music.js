@@ -5,8 +5,10 @@
 // plus one-click stereo WAV export.
 import { finiteSample } from "./mono.js";
 import { assetBase } from "./asset-base.js";
-import { button, el, line, nextTask, outputName, save } from "./controls.js";
-import { audioFallback, mayBeMp4, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { button, el, line, nextTask, save } from "./controls.js";
+import { outputName } from "./output-name.js";
+import { askBeforeLeaving } from "./leaving.js";
+import { NO_AUDIO_TRACK } from "./check-text.js";
 import { nextSteps, resultFile } from "./next-steps.js";
 import {
   encodeStereoWav,
@@ -24,7 +26,7 @@ import {
 import { transport, waveform } from "./transport.js";
 import { workerLoad } from "./worker-load.js";
 import { videoWorker } from "./video-worker.js";
-import { INCOMPLETE_WAV, AUDIO_ADVICE, recordingProblem } from "./wav-input.js";
+import { INCOMPLETE_WAV, AUDIO_ADVICE, mayBeMp4, recordingProblem, rescueAudio } from "./wav-input.js";
 import { actionKey } from "../ui/components/controls.js";
 import { firstValue, outcome, reportError } from "../ui/metrics.js";
 import { shortRecordings } from "./device.js";
@@ -310,7 +312,7 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
       // decodes their AAC track as standalone ADTS.
       const retry = await file.arrayBuffer().catch(() => null);
       signal?.throwIfAborted();
-      const adts = retry ? audioFallback(retry) : null;
+      const adts = retry ? await rescueAudio(retry, { signal }) : null;
       if (!adts) throw decodeError;
       buffer = await new Offline(2, 1, SCNET_SAMPLE_RATE).decodeAudioData(adts);
     }
@@ -689,13 +691,13 @@ function runWorkerSeparation(ctx, load, { mixL, mixR, sampleRate, small }) {
         if (data.stage === "download") {
           load.fetching(data.downloading);
           ctx.status(
-            data.downloading ? "Downloading music separation model…" : "Loading model…",
+            data.downloading ? "Downloading model…" : "Preparing model…",
             undefined,
             data.downloading ? { received: data.received, total: data.total } : undefined,
           );
         } else if (data.stage === "session") {
           load.fetched();
-          ctx.status("Preparing separation model…");
+          ctx.status("Preparing model…");
         } else if (data.stage === "separate") {
           load.ready();
           ctx.status("Separating voice from music…", data.fraction);
@@ -712,6 +714,7 @@ function runWorkerSeparation(ctx, load, { mixL, mixR, sampleRate, small }) {
           code: f.code,
           stage: f.stage,
           status: f.status,
+          importFailed: f.importFailed,
         });
         finish(reject, err);
       }
@@ -743,14 +746,14 @@ export async function runRemoveMusic(ctx, files) {
   let decoded = await decodeStereoAudio(
     file,
     maxSeconds,
-    `Choose a recording under ${maxMinutes} minutes to separate on this device.`,
+    `This recording is over ${maxMinutes} minutes. Choose a shorter one, or trim it first.`,
     ctx.signal,
     { status: ctx.status },
   );
   ctx.signal.throwIfAborted();
   const { sampleRate } = decoded;
 
-  ctx.status("Loading model…");
+  ctx.status("Preparing model…");
   const load = workerLoad(TOOL_ID, ctx.signal);
   let separated;
   try {
@@ -793,7 +796,7 @@ export async function runRemoveMusic(ctx, files) {
     music: waveform(stereoWaveformData(separated.musicL, separated.musicR), 120),
   };
 
-  // 2. Active waveform + shared scrub transport backed by 3-bus Web Audio.
+  // Active waveform + shared scrub transport backed by 3-bus Web Audio.
   const player = el("audio");
   player.playsInline = true;
   const display = line(plots.voice);
@@ -838,10 +841,10 @@ export async function runRemoveMusic(ctx, files) {
 
   let activeTab = "voice";
 
-  // 1. 3-way A/B/C toggle: Voice only (default) | Original | Music only.
+  // 3-way toggle, Original first as in Clean Up Audio. Voice only is the default.
   const tabButtons = {
-    voice: button("Voice only", () => selectTab("voice")),
     original: button("Original", () => selectTab("original")),
+    voice: button("Voice only", () => selectTab("voice")),
     music: button("Music only", () => selectTab("music")),
   };
   tabButtons.voice.ariaPressed = "true";
@@ -851,28 +854,31 @@ export async function runRemoveMusic(ctx, files) {
   const tabs = el("div", "rm-tabs");
   tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "Compare tracks");
-  tabs.append(tabButtons.voice, tabButtons.original, tabButtons.music);
+  tabs.append(tabButtons.original, tabButtons.voice, tabButtons.music);
   bindGroupArrows(tabs);
 
+  // Calm low-voice notice (aria-live="polite"), populated AFTER mounting in DOM
+  // so screen readers reliably announce it.
+  const warningText = metrics.lowVoiceWarning
+    ? "Little or no voice was found. Check Original or Music only before saving."
+    : "";
+  const notice = el("span", "note");
+  notice.setAttribute("aria-live", "polite");
+
   const deck = transport(player, plot, {
+    // The warning gets its own line, with room for all of it.
+    note: warningText ? null : notice,
     onControl(action) {
       if (action === "play") engine.resume();
       report(action);
     },
   });
+  if (warningText) deck.append(notice);
   deck.querySelector(".round")?.setAttribute("data-focus-result", "");
 
-  // 3. Calm low-voice notice (aria-live="polite"), populated AFTER mounting in DOM
-  // so screen readers reliably announce it.
-  const warningText = metrics.lowVoiceWarning
-    ? "Little or no voice was found. Check Original or Music only before saving."
-    : "";
-  const notice = el("p", "rm-notice");
-  notice.setAttribute("aria-live", "polite");
-  deck.append(notice);
-
-  // 4. Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
+  // Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
   // A failure is said here, beside the keys. The tracks stay ready to save again.
+  const saved = new Set();
   const exportStem = async (stem, eventName) => {
     if (gone) return;
     let blob;
@@ -886,7 +892,7 @@ export async function runRemoveMusic(ctx, files) {
     }
     report(eventName);
     try {
-      await save(blob, stem.filename);
+      if (await save(blob, stem.filename)) saved.add(stem.id);
     } catch {
       // save() has already reported why.
       if (!gone) notice.textContent = "Could not save this WAV. Try again.";
@@ -923,7 +929,7 @@ export async function runRemoveMusic(ctx, files) {
     } catch (error) {
       if (gone || ctx.signal.aborted || activation !== ctx.activation) return null;
       reportError("output", error, { tool: TOOL_ID });
-      notice.textContent = "Couldn’t prepare the voice WAV. Try again or save the voice track.";
+      notice.textContent = "Could not prepare the voice WAV. Try again or save the voice track.";
       return null;
     }
   });
@@ -932,7 +938,7 @@ export async function runRemoveMusic(ctx, files) {
   const more = next && el("details", "more");
   if (more) {
     const moreBody = el("div", "rm-more-body");
-    moreBody.append(el("p", "rm-stats", "Continue with Voice only"), next);
+    moreBody.append(next);
     more.ontoggle = () => { if (more.open) report("more_opened"); };
     more.append(el("summary", "", "More options"), moreBody);
   }
@@ -952,6 +958,10 @@ export async function runRemoveMusic(ctx, files) {
     engine.select(next);
   }
 
+  // A sample can be made again with one press.
+  const unsaved = () => !ctx.isSample && !(saved.has("voice") && saved.has("music"));
+  ctx.guard?.(unsaved);
+  askBeforeLeaving(ctx, unsaved);
   ctx.show(tabs, deck, keys, ...(more ? [more] : []));
   engine.ready();
 

@@ -86,6 +86,17 @@ test("audio tools reject missing sound in an MP4 but can use a complete track wh
   }
 });
 
+test("WRD-5 a half-copied phone recording, with its index at the end, is called incomplete", async () => {
+  const last = await video({ fastStart: false }), first = await video();
+  assert.ok(find(last, "moov") > find(last, "mdat") && find(first, "moov") < find(first, "mdat"));
+  for (const [whole, name] of [[last, "index last"], [first, "index first"]]) for (const [fraction, expected] of [[1, null], [0.5, INCOMPLETE_AUDIO]]) {
+    const bytes = whole.subarray(0, Math.floor(whole.length * fraction));
+    const copy = new File([bytes], "memo.m4a", { type: "audio/mp4" });
+    assert.equal(await recordingHeaderProblem(copy), expected, `header, ${name}, ${fraction}`);
+    assert.equal(await recordingProblem(await copy.arrayBuffer()), expected, `full read, ${name}, ${fraction}`);
+  }
+});
+
 // `length` in seconds, or what the person reads instead.
 const opened = (bytes, open = openVideo) => open(file(bytes)).then(({ input, length }) => (input.dispose(), length), error => error);
 const refused = (error, what) => {

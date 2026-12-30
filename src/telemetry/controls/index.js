@@ -29,14 +29,11 @@ export const CONTROL_LABEL = /^[a-z][a-z0-9_]*\.[a-z0-9_.]{1,60}$/;
 const all = new Set();
 export const INVALID_CONTROLS = [];
 for (const [area, list] of Object.entries(areas)) {
-  for (const id of Array.isArray(list) ? list : []) {
-    if (typeof id !== "string" || !CONTROL_LABEL.test(id) || !id.startsWith(area + ".") || id.length > 63) {
-      INVALID_CONTROLS.push(area + ":" + String(id).slice(0, 80));
-      continue;
-    }
-    all.add(id);
+  if (!Array.isArray(list)) { INVALID_CONTROLS.push(area + ":not a list"); continue; }
+  for (const id of list) {
+    if (typeof id === "string" && CONTROL_LABEL.test(id) && id.startsWith(area + ".") && id.length < 64) all.add(id);
+    else INVALID_CONTROLS.push(area + ":" + String(id).slice(0, 80));
   }
-  if (!Array.isArray(list)) INVALID_CONTROLS.push(area + ":not a list");
 }
 export const CONTROL_AREAS = Object.keys(areas);
 export const CONTROLS = [...all];

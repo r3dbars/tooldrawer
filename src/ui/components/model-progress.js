@@ -4,16 +4,19 @@ import { diagnosticSummary } from "../metrics.js";
 // larger than the download size people were told. Never round a partial
 // transfer up to 100%, or announce each network chunk as a live status.
 export function modelProgress({ received, total, runtime }) {
-  const title = received === total ? "Preparing model" : runtime ? "Loading engine" : "Downloading model";
+  // The engine may come from the browser cache beside a saved model, so it is never called a download.
+  const title = received === total || runtime ? "Preparing model" : "Downloading model";
   const fraction = received / total;
   return { title, text: Math.floor(100 * fraction) + "%", fraction };
 }
 
-export function showTransfer(host, transfer) {
-  renderMeter(host, "model-progress", modelProgress(transfer));
+export function showTransfer(host, transfer, place) {
+  renderMeter(host, "model-progress", modelProgress(transfer), place, true);
 }
 
-function renderMeter(host, kind, { title, text, fraction, estimated }) {
+// place: puts a step's own fraction on the bar of the whole job (../../tools/one-bar.js).
+function renderMeter(host, kind, { title, text, fraction, estimated }, place, download) {
+  if (place && (fraction = place(fraction, download)) != null) text = Math.floor(100 * fraction) + "%";
   let meter = host.querySelector("." + kind);
   if (!meter) {
     meter = document.createElement("span");
@@ -82,30 +85,38 @@ export function estimatedProgress(title, elapsed, expected) {
   return { ...workProgress(title, fraction, elapsed), estimated: true };
 }
 
-export function processingMeter(host, tool) {
-  let started, clock, estimate;
+export function processingMeter(host, tool, place) {
+  let started, clock, estimate, promised;
   function reset() {
     clearInterval(clock);
-    clock = started = estimate = undefined;
+    clock = started = estimate = promised = undefined;
   }
   function update(message, fraction, units) {
     const now = performance.now();
     started ??= now;
     const title = message.replace(/(?:…|\.\.\.)$/, "");
     clearInterval(clock);
+    // The model line knows when the model is not saved here. Say Downloading from the
+    // first moment then, until the meter has moved on from there.
+    if (typeof __SITE_BUILD__ !== "undefined" && title === "Preparing model" && (host.textContent === promised || !/model(?!0%$)/.test(host.textContent)) &&
+        document.querySelector(".model-note .missing")) {
+      showTransfer(host, { received: 0, total: 1 }, place);
+      promised = host.textContent;
+      return;
+    }
     if (!Number.isFinite(fraction) && units > 0 && msPerUnit[tool]) {
       if (!estimate) {
         const pace = paceOf(tool);
         estimate = { start: now, units, pace, expected: Math.max(250, units * msPerUnit[pace]) };
       }
       const draw = () => renderMeter(host, "work-progress",
-        estimatedProgress(title, performance.now() - estimate.start, estimate.expected));
+        estimatedProgress(title, performance.now() - estimate.start, estimate.expected), place);
       draw();
       clock = setInterval(draw, 80);
       return;
     }
     estimate = undefined;
-    const draw = () => renderMeter(host, "work-progress", workProgress(title, fraction, performance.now() - started));
+    const draw = () => renderMeter(host, "work-progress", workProgress(title, fraction, performance.now() - started), place);
     draw();
     if (!Number.isFinite(fraction)) clock = setInterval(draw, 1000);
   }

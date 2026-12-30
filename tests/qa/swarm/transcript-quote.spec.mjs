@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "../fixture.mjs";
 
 test("@transcribe replacing a transcript copies only the new recording", async ({ page }) => {
@@ -10,9 +11,14 @@ test("@transcribe replacing a transcript copies only the new recording", async (
   const sample = await audio.getAttribute("src");
   await page.locator("#tx-play").click();
   await expect(audio).toHaveJSProperty("paused", false);
-  const picker = page.waitForEvent("filechooser");
-  await page.locator("#tx-pickBtn").click();
-  await (await picker).setFiles("public/examples/story.mp4");
+  await expect(page.locator("#tx-pickBtn")).toBeHidden();
+  // Dropped on the page. The keys are away while a result shows.
+  const story = [...await readFile("public/examples/story.mp4")];
+  await page.evaluate(bytes => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], "story.mp4", { type: "video/mp4" }));
+    document.querySelector("#tx-output").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  }, story);
   await expect(output).toContainText(/red kite flew across the sky/i, { timeout: 120_000 });
   await expect(output).not.toContainText(/your country/i);
   await expect(audio).not.toHaveAttribute("src", sample);

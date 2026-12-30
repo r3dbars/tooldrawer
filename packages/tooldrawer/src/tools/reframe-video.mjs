@@ -557,10 +557,11 @@ export async function reframeVideo({
     const dir = analyzeOnly ? null : await scratchDirectory(outPath);
     try {
       const output = dir && join(dir, "vertical.mp4");
-      if (dir) await renderPlan(absInput, output, media, planned.plan, options);
+      // The plan keeps the original's length. A receipt for a new video gives that video's own.
+      const plays = dir && await renderPlan(absInput, output, media, planned.plan, options);
       const saved = await saveResult(output, dir && (await stat(output)).size, analysis);
       tell({ stage: "done", message: analyzeOnly ? "Scene plan ready" : "Vertical video saved", progress: 1 });
-      return { tool: "reframe-video", engine: "ffmpeg", inputPath: absInput, ...facts, ...saved,
+      return { tool: "reframe-video", engine: "ffmpeg", inputPath: absInput, ...facts, ...(plays && { durationSec: Number(plays.toFixed(3)) }), ...saved,
         analysisCached: !!cachedAnalysis };
     } finally {
       // A scratch cleanup failure cannot change the outcome of the export.

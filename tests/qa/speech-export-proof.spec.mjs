@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test, expect, download, wav } from "./fixture.mjs";
+import { originalWav } from "./clean-preview.mjs";
 
 const FIXTURES = {
   jfk: fileURLToPath(new URL("../../public/examples/jfk.wav", import.meta.url)),
@@ -419,10 +420,10 @@ test("@clean-audio @transcribe @retry Clean Up Audio proves real WAV exports, de
   await expect(studio.getByRole("status")).toContainText("No readable audio in ");
   await expect(studio.locator(".output")).toBeEmpty();
   await expect(button("Save clean WAV")).toBeHidden();
-  await expect(button("Choose another")).toBeVisible();
+  await expect(button("Choose another")).toBeHidden();
 
   const retryChooser = page.waitForEvent("filechooser");
-  await button("Choose another").click();
+  await studio.locator(".pick").click();
   await (await retryChooser).setFiles(FIXTURES.street);
   await expect(button("Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 120_000 });
   await expect(studio.locator(".filename")).toHaveText("street.m4a");
@@ -452,7 +453,7 @@ test("@clean-audio @transcribe @retry Clean Up Audio proves real WAV exports, de
   await expect(button("Original")).toHaveAttribute("aria-pressed", "true");
   await settled();
   expect(Math.abs((await audio.evaluate(a => a.currentTime)) - seekMoment)).toBeLessThan(0.05);
-  const streetOriginalBytes = await download(page, button("Save original WAV"), /^street-original\.wav$/);
+  const streetOriginalBytes = await originalWav(audio);
   expect(wav(streetOriginalBytes)).toBeCloseTo(streetExpectedSamples / CLEAN_RATE, 2);
 
   const streetPair = assertCleanWavPair(streetCleanBytes, streetOriginalBytes, {
@@ -491,7 +492,7 @@ test("@clean-audio @transcribe @retry Clean Up Audio proves real WAV exports, de
   const podcastCleanBytes = await download(page, button("Save clean WAV"), /^podcast-clean\.wav$/);
   await button("Original").click();
   await settled();
-  const podcastOriginalBytes = await download(page, button("Save original WAV"), /^podcast-original\.wav$/);
+  const podcastOriginalBytes = await originalWav(audio);
 
   const podcastPair = assertCleanWavPair(podcastCleanBytes, podcastOriginalBytes, {
     expectedSampleCount: podcastExpectedSamples,
@@ -510,7 +511,6 @@ test("@clean-audio @transcribe @retry Clean Up Audio proves real WAV exports, de
   // 3. Prove known words survive in BOTH real exported clean WAVs via Speech to Text.
   await button("Cleaned").click();
   await settled();
-  await studio.getByText("More options", { exact: true }).click();
   await button("Transcribe").click();
   await expect(page).toHaveURL(/\/transcribe$/);
 

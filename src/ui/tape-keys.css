@@ -14,17 +14,25 @@
   }
   /* Keep the native hit area fixed. Only the face moves, even on a long press. */
   .transport.td-keys{
-    display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;
+    display:flex;flex-wrap:wrap;align-items:stretch;
     margin:12px var(--pad);padding:5px;gap:4px;border-radius:17px;
     --travel:8px;--height:60px;
   }
-  .td-keys:has([data-key=play]){grid-template-columns:minmax(0,1.7fr) minmax(58px,.8fr) minmax(68px,1fr)}
-  .td-keys.tx-actions{grid-template-columns:1.4fr 1fr}
+  /* Each key takes its share of the row. When large text or a narrow page leaves too
+     little room for the longest word, the keys wrap and grow instead of vanishing.
+     Shares are over 1, so a key alone on its row fills it. */
+  .td-keys [data-key=play]{--share:17}
+  .td-keys:has([data-key=play]) [data-key=speed]{--share:8;--least:58px}
+  .td-keys:has([data-key=play]) [data-key=save]{--share:10;--least:68px}
+  .tx-actions [data-key=file]{--share:14}
+  .tx-actions [data-key=record]{--share:10}
   .transport.td-keys button[data-key]{
-    appearance:none;position:relative;display:block;min-width:0;width:100%;height:var(--height);
+    appearance:none;position:relative;display:flex;align-items:stretch;
+    flex:var(--share,1) 1 0;min-width:min-content;height:auto;min-height:var(--height);
     margin:0;padding:0;border:0;border-radius:12px;background:none;box-shadow:none;
-    font:600 15px/1 var(--sans);cursor:pointer;
+    font:560 16px/1 var(--sans);cursor:pointer;
   }
+  .transport.td-keys button[data-key]:not([data-saved])::after{content:none}
   .transport.td-keys button[data-key=play]{font-size:18px;font-weight:800}
   .td-keys button[data-key=speed]{font-variant-numeric:tabular-nums;letter-spacing:-.02em}
   .td-keys button[data-key]:disabled{cursor:default}
@@ -33,9 +41,11 @@
     content:"";position:absolute;inset:var(--travel) 0 0;border-radius:inherit;background:var(--face);
   }
   .td-keys .cap{
-    position:absolute;inset:0 0 var(--travel);display:flex;align-items:center;justify-content:center;
-    gap:3px;pointer-events:none;border-radius:inherit;background:var(--face);
+    position:relative;flex:1;display:flex;align-items:center;justify-content:center;
+    min-width:var(--least,0);min-height:calc(var(--height) - var(--travel));margin-bottom:var(--travel);
+    padding:6px 4px;gap:3px;pointer-events:none;border-radius:inherit;background:var(--face);
   }
+  .td-keys .play .cap{padding:0}
   .td-keys [data-down] .cap{filter:brightness(.9)}
   @media(prefers-reduced-motion:no-preference){
     .td-keys .cap{transition:transform 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease}
@@ -45,7 +55,7 @@
     }
   }
   .td-keys .play .cap svg{width:25px;height:25px}
-  #v-keys .quick-label{grid-column:1/-1;text-align:left;font-size:14px;font-weight:600;margin-top:6px}
+  #v-keys .quick-label{grid-column:1/-1;text-align:left;font-size:14px;font-weight:560;margin-top:6px}
   @container split-voice (min-width:532px){
     :is([data-panel=voice],[data-panel=transcribe]) .transport{margin:0}
   }
@@ -69,7 +79,8 @@
     #tool-panels :where([data-panel=voice]) [data-down]:not(.transport button),.app #sound[data-down]{translate:none}
   }
   @media(forced-colors:active){
-    .transport .cap{border:1px solid ButtonText}
+    .transport .cap,.studio .pick strong .cap{border:1px solid ButtonText}
+    .studio .pick .cap::before{background:ButtonText;forced-color-adjust:none}
   }
 }
 
@@ -77,7 +88,7 @@
   [data-panel=voice] .script-sheet{
     display:flex;flex-direction:column;flex:1;min-height:0;
     background:var(--field);
-    box-shadow:inset 0 0 0 1px var(--line),var(--inset);
+    box-shadow:inset 0 0 0 1px light-dark(var(--line),transparent);
   }
   [data-panel=voice] .script-sheet:has(textarea:focus){
     box-shadow:inset 0 0 0 2px var(--pale);
@@ -91,7 +102,7 @@
   .script-actions #v-copyBtn{width:44px}
   .script-actions #v-examples{
     display:flex;align-items:center;gap:8px;margin:0 0 0 auto;
-    font:550 14px var(--sans);color:var(--mute);
+    font:560 14px var(--sans);color:var(--mute);
   }
   #v-examples::after{
     content:"";width:6px;height:6px;border:solid currentColor;
@@ -99,8 +110,8 @@
   }
   #v-examples[aria-expanded=true]::after{transform:rotate(225deg);margin:3px 0 0}
   #v-copyBtn svg{width:19px;height:19px}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info .status{display:none}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])) .tool-info .status{display:none}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
   [data-panel=voice] #v-voiceMeta{background:none;padding:0}
 }
 @media screen{
@@ -111,7 +122,7 @@
   .standalone .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:540px;margin-inline:auto}
   .app [data-panel=voice]:not([hidden]){display:block;padding:0}
   .app [data-panel=voice] .stage{padding:10px var(--pad) 0}
-  .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);min-height:60px}
+  .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid light-dark(var(--line),transparent);background:var(--field);min-height:60px}
   .voices summary #v-voiceMeta{margin:0 auto 0 0}
   .v-avatar{width:40px;height:40px;flex:none;stroke-width:3;stroke-linecap:round}
   .v-label{margin-right:auto;color:var(--text)}
@@ -129,7 +140,7 @@
   #v-keys .key:focus-visible{outline:0}
   .voice-row:has(.key:focus-visible){outline:2px solid light-dark(#1b22c4,#a9b9ff);outline-offset:0;border-color:transparent}
   #v-keys .key{flex:1;border:0;box-shadow:none;background:none;min-width:0;padding:8px;gap:4px;justify-content:center;text-align:left}
-  #v-keys .kname{font-size:15px}
+  #v-keys .kname{font-size:14px}
   #v-keys .ktone{font-size:13px;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
   .voice-row .hear{display:flex;align-items:center;justify-content:center;gap:2px;width:44px;height:44px;flex:none;border-radius:50%;color:var(--purple-ink);background:var(--purple-tint)}
   .hear i{width:3px;height:15px;border-radius:3px;background:currentColor}
@@ -163,22 +174,22 @@
 }
 
 /* Transcribe shares the same shell and key travel as Text to Speech. */
-.app:has(:is([data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info {display:none}
+.app:has([data-panel=transcribe]:not([hidden])) .tool-info {display:none}
 .tx .tx-hero{padding:0;gap:12px}
 .tx-intake-copy{text-align:start}
 .tx-intake-copy :is(#tx-formats,.tx-size){display:block}
-.tx-intake-copy #tx-formats{font-size:17px;color:var(--text)}
+.tx-intake-copy #tx-formats{font-size:16px;color:var(--text)}
 .tx .tx-intake-copy .tx-sample{margin:2px 0 -6px;padding:0;color:var(--purple-ink)}
 .tx-intake-copy .tx-sample::before{display:none}
 .tx .tx-actions{order:0}
 .tx-actions button{cursor:pointer}
 .tx-screen{
   width:100%;padding:20px 12px 13px;border-radius:17px;
-  font:550 14px var(--sans);
+  font:560 14px var(--sans);
 }
 .app:not(.recording) .tx .tx-screen:has(.tx-intake-copy){
   padding:14px 16px 10px;background:var(--field);
-  box-shadow:inset 0 0 0 1px var(--line),var(--inset);
+  box-shadow:inset 0 0 0 1px light-dark(var(--line),transparent);
 }
 .app:not(.recording) .tx .meter,.recording .tx-intake-copy{display:none}
 .tx-hero.drag .tx-screen{outline:3px solid var(--pale)}
@@ -192,21 +203,22 @@
 .tx-actions svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .tx-actions i{width:14px;height:14px;background:#ff5428;border-radius:50%}
 .recording .tx-actions i{background:white;border-radius:3px}
-.recording .tx #tx-cancel{color:var(--ink,var(--text));min-height:48px;font:600 15px var(--sans)}
+/* Cancel takes the exact room of Choose file, so Record stays under the finger as Stop. */
+.recording .tx .tx-actions #tx-cancel{flex:14 1 0;min-width:min-content;margin-inline:0;padding-inline:0;color:var(--ink,var(--text));min-height:48px;font:560 16px var(--sans)}
 .tx-actions .stop,.recording :is(#tx-pickBtn,#tx-formats,.tx-size,.tx-actions .start),
 .app:not(.recording) .tx-sub,.tx:has(#tx-result:not([hidden])) :is(.tx-size,#tx-sampleBtn),
 .app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
 .recording .tx-actions .stop{display:inline}
 .recording .tx #tx-result{display:none}
 .tx-edit-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;margin-right:-12px}
-.tx .tx-edit-actions .ghost{min-height:44px;color:var(--purple-ink);padding:0 12px;font:600 14px var(--sans);margin:0}
+.tx .tx-edit-actions .ghost{min-height:44px;color:var(--purple-ink);padding:0 12px;font:560 14px var(--sans);margin:0}
 .tx-deck-bar{display:grid;grid-template-columns:1fr auto;gap:4px;padding-bottom:8px}
 .tx-deck .tx-deck-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .tx-deck-acts .act{flex:1 1 0;padding-inline:9px}
 .tx-deck:has(#tx-editor:not([hidden])) .quote-review{display:none}
 .tx-deck .tx-next{gap:4px}
 .tx-deck .tx-next .act{flex:0 1 auto;background:none;padding-inline:6px}
-.td-review{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 7px;border-radius:14px;margin-bottom:12px;font:550 12px var(--sans);font-variant-numeric:tabular-nums}
+.td-review{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 7px;border-radius:12px;margin-bottom:12px;font:560 12px var(--sans);font-variant-numeric:tabular-nums}
 .td-listen{width:44px;height:44px;border-radius:50%;background:#fffaf2;color:#5221da;border:none;display:grid;place-items:center;cursor:pointer}
 .td-listen svg{width:22px;fill:currentColor}
 .td-listen .pause{stroke-width:4}
@@ -221,18 +233,14 @@
 .tx:has(#tx-progDeck:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
 .tx-status-deck .ghost{font-size:14px}
 .tx-status-deck .deck-prog{height:5px}
-@media(prefers-reduced-motion:no-preference){
-  .tx-status-deck .deck-prog:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:tx-progress 1.6s linear infinite}
-  @keyframes tx-progress{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
-}
-.tx #tx-editor{display:block;width:100%;resize:vertical;font:400 17px/1.55 var(--sans);color:var(--text);background:var(--field);border:1px solid var(--line-strong);padding:10px;min-height:calc(6lh + 22px)}
-.tx-status-deck{font:550 14px var(--sans);padding:10px 14px 14px}
+.tx #tx-editor{display:block;width:100%;resize:vertical;font:400 16px/1.55 var(--sans);color:var(--text);background:var(--field);border:1px solid var(--line-strong);padding:10px;min-height:calc(6lh + 22px)}
+.tx-status-deck{font:560 14px var(--sans);padding:10px 14px 14px}
 .tx-status-deck .ghost{min-height:44px}
 .tx-deck-meta{font:500 14px var(--sans);display:flex;min-width:0;white-space:pre}
 .tx-deck-meta span:first-child{overflow:hidden;text-overflow:ellipsis}
 .tx-deck-meta span+span{flex:none}
 /* The ring is on the frame, because the fade on the text would cut it off. */
-.tx-read{border-radius:10px}
+.tx-read{border-radius:12px}
 .tx-read:has(#tx-output:focus-visible){outline:2px solid light-dark(#3f55ff,#a9b9ff);outline-offset:3px}
 .standalone .tx-read:has(#tx-output:focus-visible){outline-offset:6px}
 .tx .tx-read #tx-output:focus-visible{outline:none}
@@ -263,7 +271,7 @@
     &:has(#toolDrawer:not([hidden])){min-height:620px}
     .tx-deck .tx-deck-acts{margin:12px 0 14px}
     .tx-deck .tx-next{margin-top:4px}
-    #tx-readBtn{padding-inline:0;font-size:14px;font-weight:600}
+    #tx-readBtn{padding-inline:0;font-size:14px;font-weight:560}
   }
 }
 
@@ -271,10 +279,10 @@
 @media screen {
   .dr-library{display:none}
   body:not(.standalone):has([data-panel=voice]:not([hidden])) .dr-library{
-    display:block;min-height:44px;padding:0 8px;border:0;border-radius:10px;font:550 14px var(--sans);
+    display:block;min-height:44px;padding:0 8px;border:0;border-radius:12px;font:560 14px var(--sans);
     background:var(--card-2);color:var(--text);cursor:pointer
   }
-  body:not(.standalone) #app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])){
+  body:not(.standalone) #app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){
     .tool-info{display:none}
   }
   body:not(.standalone) #app:has(:is([data-panel=transcribe],[data-panel=clean-audio]):not([hidden])){
@@ -310,7 +318,7 @@
       pointer-events:none;
     }
     #v-tip{top:0;transform:translateX(-50%);z-index:1;background:var(--pale);color:var(--card)}
-    #v-cur{color:var(--pale);font-weight:650}
+    #v-cur{color:var(--pale);font-weight:560}
   }
 }
 
@@ -321,7 +329,7 @@
     .v-avatar{color:var(--pale)}
     #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px;max-height:min(56vh,366px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
     @container split-voice (max-width:330px){#v-keys{grid-template-columns:repeat(2,minmax(0,1fr));max-height:min(56vh,320px)}}
-    .voice-row{position:relative;padding:0;border:0;min-width:0;overflow:hidden;background:var(--card-2);color:var(--text);border-radius:13px}
+    .voice-row{position:relative;padding:0;border:0;min-width:0;overflow:hidden;background:var(--card-2);color:var(--text);border-radius:12px}
     .voice-row:has([aria-checked=true]){background:var(--text);color:var(--card)}
     #v-keys .key{align-items:center;gap:0;color:inherit;padding:9px 4px;min-height:90px;max-width:100%}
     .key svg{margin:0 clamp(0px,116px - 100%,36px) 6px 0}

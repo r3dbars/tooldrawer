@@ -1,5 +1,8 @@
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 import { capture } from "./capture-metrics.mjs";
+import { readFile } from "node:fs/promises";
+import { models } from "../../src/tools/model-manifest.js";
+import { compactBucket, noisePath } from "../../src/tools/model-storage.js";
 import { validEvent } from "../../src/worker/event-schema.js";
 
 const SCRIPT = "The lighthouse keeper counted nine gulls before breakfast.";
@@ -112,7 +115,7 @@ test("@e2e @voice website: dismissing Clear cache keeps the take, its WAV and th
   await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.locator("#clearCacheBtn");
   await clear.click();
-  await page.getByRole("dialog", { name: "discard Text to Speech audio" }).getByRole("button", { name: "Keep them" }).click();
+  await page.getByRole("group", { name: "discard Text to Speech audio" }).getByRole("button", { name: "Keep them" }).click();
   await expect(clear).toBeEnabled();
   await expect(clear).toHaveText("Clear cache");
   await page.getByRole("dialog", { name: "How it works" }).getByRole("button", { name: "Close" }).click();
@@ -150,4 +153,103 @@ test("@e2e @voice website: select the smaller model, change the script and expor
   await expect.poll(() => controls(events, "voice.regenerate").length).toBe(1);
   expect(controls(events, "voice.options")).toHaveLength(1);
   clean(events, "lighthouse");
+});
+
+test("@e2e @voice website: Load tools again brings the other tools back after the list failed to load", async ({ page }) => {
+  const events = await website(page, "/voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await page.route("**/chunk-*.js", route => route.fulfill({ status: 404 }));
+  let attempts = 0;
+  await page.route("**/tools", route => {
+    attempts++;
+    return route.fulfill({ status: 503, body: "synthetic-cedar" });
+  });
+  await page.locator("#toolSwitch").press("Enter");
+  const failed = page.locator("#drawerSheet .dr-failed"), rows = page.locator("#drawerList .dr-item[data-tool]");
+  await expect(failed).toContainText("The other tools didn’t load.");
+  await expect(rows).toHaveCount(1);
+  const retry = failed.getByRole("button", { name: "Load tools again" });
+  const retries = () => controls(events, "app.drawer_retry");
+  // Focus can warm the catalog before Enter opens the drawer.
+  const initial = attempts;
+  expect(initial).toBeGreaterThan(0);
+  expect(retries()).toEqual([]);
+  // Keep the fallback down for one deliberate retry, then let the next recover.
+  await retry.press("Enter");
+  await expect.poll(() => attempts).toBe(initial + 1);
+  await expect(retry).toBeVisible();
+  await expect.poll(retries).toEqual([expect.objectContaining({ surface: "web", tool: "voice" })]);
+  await expect(rows).toHaveCount(1);
+  expect(attempts).toBe(initial + 1);
+  await page.unroute("**/tools");
+  await retry.press("Enter");
+  await expect(page.locator('#drawerList .dr-item[data-tool="transcribe"]')).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await expect.poll(retries).toHaveLength(2);
+  expect(retries()[1]).toMatchObject({ surface: "web", tool: "voice" });
+  expect(retries()[1].seq).toBeGreaterThan(retries()[0].seq);
+  // Search keeps focus while arrows move the list's single Tab stop.
+  const search = page.locator("#drawerSearch");
+  const selected = page.locator('#drawerList .dr-item.kb[data-tool]');
+  await expect(selected).toHaveAttribute("data-tool", "voice");
+  await search.press("ArrowDown");
+  await expect(search).toBeFocused();
+  await expect(selected).toHaveAttribute("data-tool", await rows.nth(1).getAttribute("data-tool"));
+  await expect(page.locator('#drawerList .dr-item[data-tool][tabindex="0"]')).toHaveCount(1);
+  await expect(selected).toHaveAttribute("tabindex", "0");
+  await search.press("ArrowUp");
+  await expect(selected).toHaveAttribute("data-tool", "voice");
+  await search.press("Escape");
+  await expect(page.locator("#toolSwitch")).toBeFocused();
+  clean(events, "synthetic-cedar");
+});
+
+test("@e2e @clean-audio website: repair one damaged saved model, then remove it", async ({ page }) => {
+  const [[name, pin]] = Object.entries(models.rnnoise.files);
+  const whole = await readFile("packages/tooldrawer/node_modules/@shiguredo/rnnoise-wasm/" + name);
+  // Answer every pinned address with the right bytes, uncompressed. Nothing is downloaded.
+  let sent = 0;
+  await page.route(url => url.hostname !== "127.0.0.1" && (url.pathname.includes(pin.sha256) || url.pathname.endsWith(name)), route => {
+    if (route.request().url().endsWith(".gz")) return route.abort();
+    sent++;
+    return route.fulfill({ body: whole, headers: { "access-control-allow-origin": "*" } });
+  });
+  // Opening the tool also loads its model, and a repair rightly refuses while that runs.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  const events = await website(page, "/clean-audio");
+  const key = noisePath + pin.sha256;
+  // Same length as the real file, so only a hash check can tell.
+  await page.evaluate(async ({ bucket, key, size }) => {
+    await (await caches.open(bucket)).put(key, new Response(new Uint8Array(size), { headers: { "content-length": String(size) } }));
+  }, { bucket: compactBucket, key, size: pin.bytes });
+  const digest = () => page.evaluate(async ({ bucket, key }) => {
+    const hit = await (await caches.open(bucket)).match(key);
+    if (!hit) return null;
+    const hash = await crypto.subtle.digest("SHA-256", await hit.arrayBuffer());
+    return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+  }, { bucket: compactBucket, key });
+
+  await page.getByRole("button", { name: "How it works" }).click();
+  const saved = page.locator(".saved-models");
+  await saved.locator("summary").click();
+  const open = async verb => saved.getByRole("button", { name: verb + " RNNoise", exact: true }).click();
+  const confirm = verb => saved.getByRole("button", { name: verb + " model RNNoise", exact: true });
+  await open("Repair");
+  await saved.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(confirm("Repair")).toHaveCount(0);
+  expect(sent).toBe(0);
+
+  await open("Repair");
+  await confirm("Repair").click();
+  await expect(saved).toContainText("Repaired 1 file for RNNoise.");
+  expect(await digest()).toBe(pin.sha256);
+
+  await open("Remove");
+  await confirm("Remove").click();
+  await expect(saved).toContainText("Removed RNNoise from this browser.");
+  expect(await digest()).toBe(null);
+
+  for (const [action, count] of [["model_repair_open", 2], ["model_repair_cancel", 1], ["model_repair", 1], ["model_remove_open", 1], ["clear_cache", 1]])
+    await expect.poll(() => controls(events, "app." + action).length, action).toBe(count);
+  clean(events);
 });

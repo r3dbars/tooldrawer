@@ -23,7 +23,7 @@ export default (S, c) => {
 
   // Tools wait their turn in the empty column between the words, so nothing ever crosses a sentence: not the opening words, and not the titles
   // on either side of it. Where the opening words take the full width there is no such column yet, so the tools come once those have gone past.
-  const h1 = c.$('h1'), more = c.$('.more'), h2 = c.$('h2'), titles = rows.map(r => r.querySelector('strong')), notes = rows.map(r => r.querySelector('em')), QUEUE = [0, .165, .3, .405, .49];  // how far up the line each place is, as a share of the screen
+  const h1 = c.$('h1'), more = c.$('.more'), h2 = c.$('h2'), titles = rows.map(r => r.querySelector('strong')), QUEUE = [0, .165, .3, .405, .49];  // how far up the line each place is, as a share of the screen
   const column = f => {
     const a = f.box(h1), b = f.box(more), d = f.box(h2), beside = b.y < a.y + a.h, ends = titles.filter((_, i) => i % 2 === 0).map(e => f.box(e)), starts = titles.filter((_, i) => i % 2).map(e => f.box(e));
     const left = Math.max(d.x + d.w, beside ? a.x + a.w : 0, ...ends.map(e => e.x + e.w)), right = Math.min(beside ? b.x : f.vw, ...starts.map(e => e.x)) - (beside ? 60 : 0);
@@ -70,7 +70,7 @@ export default (S, c) => {
     falling.forEach((o, i) => {
       const r = boxes[i], from = leaves(i), born = S.still ? 1 : S.phone || upright && !(alone && !i) ? span(y, from, from + rowH * (S.phone ? (i ? 1.05 : .7) : .8)) : i < 5 ? span(far, .07 + i * .1, .32 + i * .1) : span(turn_ - i, -4.9, -4), q = S.still ? 0 : Math.max(0, i - Math.max(0, turn_)), size = r.h * .36;
       const q0 = Math.floor(q), up = S.phone ? 0 : mix(QUEUE[Math.min(4, q0)], QUEUE[Math.min(4, q0 + 1)], q - q0), wait = S.still ? r.cy : Math.min(r.cy, y + vh * (line - up)), near = S.still ? 1 : S.phone ? smooth(1 - (r.cy - mix(oy, wait, easeIn(born, 2.6))) / (rowH * .6)) : smooth(1 - (r.cy - wait) / (rowH * .8)), landed = S.still ? 1 : smooth(span(r.cy - wait, rowH * .42, 0)) * near, go = smooth(born), air = 1 - near;
-      S.dissolve(titles[i], mix(.3, 1, landed)); S.dissolve(notes[i], span(landed, .3, 1)); if (landed > .5 !== lit[i]) { lit[i] = landed > .5; if (lit[i]) press[i].v = 190; if (lit[i] && f.vel > 0) S.sound.ui('tok', { v: .3, pan: r.cx / f.vw * 1.2 - .6, k: 1.1 + i * .06 }); }
+      if (landed > .5 !== lit[i]) { lit[i] = landed > .5; if (lit[i]) press[i].v = 190; if (lit[i] && f.vel > 0) S.sound.ui('tok', { v: .3, pan: r.cx / f.vw * 1.2 - .6, k: 1.1 + i * .06 }); }
       if (born <= 0) { o.visible = false; return; }
       heat[i] = damp(heat[i], st.hot === i ? 1 : 0, 6, dt); const turnNow = clamp(1.15 - q); if (!S.still) spin[i] += dt * (.35 * turnNow + heat[i] * 1.6); // the ones that wait hang still
       // Once a row has gone past, its tool is put away in the little T.

@@ -55,7 +55,7 @@ Run `npm run qa -- tests/qa/start.spec.mjs tests/qa/field/onboarding.spec.mjs te
 
 Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout or Upscale, or their reports. Each tool runs on the website and in a simulated ChatGPT card with synthetic pictures. The spec presses every control in its catalog, checks the saved file, and replays the reports through the Worker in memory. It covers basic, detailed and off on both surfaces, Global Privacy Control and Do Not Track, and one blocked model download per tool. With `E2E_PROD=1` the website and card flows run against production as `X-ToolDrawer-Probe: audit`, and `E2E_OUT=<file>` lists the event IDs to look up in PostHog.
 
-For an offline comparison of the preview and the saved pixels, export [`RUNTIME_CACHE`](#replay-cached-runtimes-in-local-chrome) and run `QA_MODEL_CACHE=1 npm run qa -- image-preview.spec.mjs image-export-proof.spec.mjs` in a slot. These two tests read pinned files directly because the installed video runtime differs from the upscaler's. Both check the website and a simulated panel.
+For an offline comparison of the preview and the saved pixels, export [`RUNTIME_CACHE`](#replay-cached-runtimes-in-local-chrome) and run `QA_MODEL_CACHE=1 npm run qa -- image-preview.spec.mjs image-export-proof.spec.mjs` in a slot. These two tests read pinned files directly because the installed video runtime differs from the upscaler's. They serve only the exact version the page asks for and fail by name on any other. Without `RUNTIME_CACHE` they download each pinned file once into `dist/qa-runtimes`. Both check the website and a simulated panel.
 
 ## Image Generator
 
