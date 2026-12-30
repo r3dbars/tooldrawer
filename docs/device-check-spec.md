@@ -95,7 +95,7 @@ The 800 MB phone line comes from the [open-model strategy](open-model-strategy.m
 | Borderline | The reason | **Use a smaller voice, Luna (28 MB)** if one fits better, **Check again** if closing apps or freeing space could help, **Try anyway** |
 | Fail | The reason, with the free fix in it | The same first two when they apply, then **Use Pro in the cloud** |
 
-In a file tool, Choose, Try a sample and a dropped file all wait for the answer. In a borderline or fail, they step aside, so nothing downloads until the person decides. In Text to Speech, Play stays, because the samples are recordings and need no model. Playing anything else moves to the message until the person decides.
+In a file tool, Choose, Try a sample and a dropped file all wait for the answer. In a borderline or fail, they step aside, so nothing downloads until the person decides. A sample that comes with the model's answer stays, unless the browser can't do the job at all. Remove Fillers & Pauses has one, marked `sampleReady`. If someone opens it and then adds a video of their own, the message appears above the sample. In Text to Speech, Play stays, because the samples are recordings and need no model. Playing anything else moves to the message until the person decides.
 
 **A smaller model is always the person's choice.** The key names it and its size, and nothing switches by itself. It comes from the table's `fallbacks`, and only when the same tool already ships it and it does better on this device. Text to Speech has two, Luna and Rosie's models. No other live tool has a smaller one, so their warning offers **Try anyway** and no more.
 
@@ -118,7 +118,7 @@ In a file tool, Choose, Try a sample and a dropped file all wait for the answer.
 
 1. Put the model in `modelNeeds` in `data/model-requirements.json`, with a smaller one in its `fallbacks`. Run `node scripts/model-needs.mjs`. Every live download is there already.
 2. Add its key to `src/tools/model-needs.js` with what the table can't know. A model that is offered as the smaller one needs a `name`.
-3. A file tool needs nothing else. A custom panel calls `deviceGate({ key, hold, at, next, control, smaller })` and refuses to download while `holds` is true. `hold` lists the nodes that start a download, and `smaller` switches the panel to the smaller model.
+3. A file tool needs nothing else. Mark its entry `sampleReady` only if opening the sample requests no model file, and prove that in the browser test. A custom panel calls `deviceGate({ key, hold, at, next, control, smaller })` and refuses to download while `holds` is true. `hold` lists the nodes that start a download, and `smaller` switches the panel to the smaller model.
 4. Measure the peak on the slowest device you support. Then add `peakMB` to the table with `"peakMB": "measured"` in its evidence.
 
 A model outside the table, such as a preview, can pass `needs` itself. The numbers here are made up.

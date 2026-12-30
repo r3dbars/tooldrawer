@@ -58,7 +58,7 @@ for (const width of [320, 1280]) {
     });
     await expect(offer).toContainText("this computer has about 2 GB for everything");
     await expect(choose).toBeHidden();
-    await expect(key("Try a sample")).toBeHidden();
+    await expect(key("Try a sample")).toBeVisible();
     await fits(page);
     expect(models).toEqual([]);
     expect((await key("Try anyway").boundingBox()).height).toBeGreaterThanOrEqual(44);
@@ -97,6 +97,80 @@ test("@edit-video device check: a video added before a choice starts nothing, an
   }
 });
 
+test("@edit-video device check: a computer short of memory can open the sample without the model, and its own video still waits", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const { models, panel, offer, key } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
+  }, waits);
+  // The panel's own code carries no model.
+  const asked = () => models.filter(url => !/edit-video-local/.test(url));
+  await expect(key("Try anyway")).toBeVisible();
+  await key("Try a sample").click();
+  await expect(panel.locator(".ev-note")).toHaveText("Found 2 fillers and 1 long pause.", { timeout: 30_000 });
+  await key("Remove fillers").click();
+  await expect(panel.locator(".ev-text .cut")).toHaveCount(2);
+  await panel.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+  await expect(key("Try anyway")).toBeFocused();
+  await expect(offer).toContainText("this computer has about 2 GB for everything");
+  await expect(panel.locator(".ev-text")).toContainText("Quick update before Friday");
+  await fits(page);
+  await shot(page, "sample-then-own-video");
+  await page.waitForLoadState("networkidle");
+  expect(asked(), "nothing for a model or its runtime").toEqual([]);
+  await key("Try anyway").click();
+  await expect(offer).toHaveCount(0);
+  await expect(key("Play")).toBeFocused();
+  await expect(panel.locator(".ev-text .cut"), "the sample keeps its edits").toHaveCount(2);
+});
+
+// Opens the picker with the keyboard and closes it with no file. A native picker takes the
+// focus with it. Where it should land: "Focus after a wait" in the component guide.
+async function closePicker(page, panel, choose) {
+  await choose.focus();
+  const picker = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await picker;
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(choose).not.toBeFocused();
+  await panel.locator('input[type="file"]').first().dispatchEvent("cancel");
+}
+
+test("@edit-video @keyboard device check: closing the picker with no file puts the keyboard back on Choose a video", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { panel, offer, choose } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 16 });
+    Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { configurable: true, get: () => 8 });
+  });
+  await expect(offer).toContainText("Your device can run this for free.");
+  await closePicker(page, panel, choose);
+  await expectFocusRing(choose);
+  await shot(page, "focus-after-picker");
+});
+
+test("@edit-video @keyboard device check: Cancel puts the keyboard on Transcribe again, and closing the picker after it on Choose a video", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { panel, offer, choose, key } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
+  }, waits);
+  await key("Try anyway").focus();
+  await page.keyboard.press("Enter");
+  await expectFocusRing(choose);
+  await panel.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+  await expect(key("Cancel")).toBeVisible();
+  await key("Cancel").focus();
+  await page.keyboard.press("Enter");
+  await expect(key("Cancel")).toBeHidden();
+  await expect(key("Transcribe again")).toBeVisible();
+  await expectFocusRing(key("Transcribe again"));
+  await shot(page, "focus-after-cancel");
+  await closePicker(page, panel, choose);
+  await expectFocusRing(choose);
+  await expect(key("Transcribe again"), "the stopped video can still be tried again").toBeVisible();
+  await expect(key("Transcribe again")).toBeEnabled();
+  await expect(offer).toHaveCount(0);
+  await shot(page, "focus-after-cancel-then-picker");
+});
+
 test("@edit-video device check: Check again reads the device again", async ({ page }) => {
   const { models, offer, choose, key } = await open(page, () => {
     Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 16 });
@@ -106,7 +180,11 @@ test("@edit-video device check: Check again reads the device again", async ({ pa
   });
   await expect(offer).toContainText("This browser has 300 MB left for a 580 MB model");
   await expect(choose).toBeHidden();
+  // A new answer brings a new message. Wait for it, or the space below is freed before the first check looks.
+  await offer.evaluate(node => { node.dataset.before = "true"; });
   await key("Check again").click();
+  await expect(offer).not.toHaveAttribute("data-before", "true");
+  await expect(offer).toContainText("This browser has 300 MB left for a 580 MB model");
   await expect(key("Check again")).toBeFocused();
   await page.evaluate(() => { window.roomMB = 90_000; });
   await key("Check again").click();
@@ -187,6 +265,7 @@ test("@edit-video device check: a fail gives the free fix, then the Pro placehol
   await expect(offer).toContainText("Chrome on a computer can, for free.");
   await expect(offer).toContainText("Pro would run it on ToolDrawer's server. It isn't open.");
   await expect(choose).toBeHidden();
+  await expect(key("Try a sample")).toBeHidden();
   await roomy(offer.getByRole("button"));
   await shot(page, "fail");
   const address = page.url();

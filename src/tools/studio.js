@@ -324,11 +324,8 @@ export function mountDrawer(tool, options) {
       .then(done => { gate = done; });
     gate = { wait };
   };
-  function canOpen() {
-    if (gate?.holds) {
-      gate.focus();
-      return false;
-    }
+  function canOpen(isSample) {
+    if (gate?.refuse?.(isSample)) return false;
     // Checked before the picker opens, so nobody chooses a video for nothing.
     if (videoTool?.() === false) {
       recordBlock(tool.id, "runtime-blocked");
@@ -643,7 +640,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, other).
   const openFiles = (files, { sample, again, via, confirmed, refreshSample } = {}) => {
     if (gate?.wait) return void gate.wait.then(() => openFiles(files, { sample, via }));
-    if (!canOpen()) return;
+    if (!canOpen(sample)) return;
     if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) {
