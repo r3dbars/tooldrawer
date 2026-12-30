@@ -349,7 +349,7 @@ inline void waterDrop(int v) {                       // the note is a bubble rin
   if (v == 2) for (int i = 0; i < 30; i++) { float u = i / 30.f; bubble(i * .042f + rnd(0, .025f), rnd(330, 700) * (1 + .7f * u), rnd(.15f, .5f), rnd(.04f, .1f), rnd(4, 12), rnd(-.4f, .4f), .15f); }
 }
 inline void singingBowl(int v) {
-  static constexpr float f[] = {396, 594, 0}; 
+  static constexpr float f[] = {396, 594, 0};
   if (v < 2) { strike({.m = bowl, .f = f[v], .a = .5f, .c = v ? 1.6f : 2.4f, .d = v ? 5.5f : 7.5f, .wide = .5f, .send = .15f}); strike({.m = wood, .f = 300, .a = .08f, .c = 2.5f, .d = .05f}); }
   else { static constexpr int n[] = {D5, A5, B5, Fs5}; for (int i = 0; i < 4; i++) strike({.t = i * .55f, .m = bowl, .f = note(n[i]), .a = .4f, .c = 1.4f, .d = 3.6f, .pan = -.5f + .33f * i, .wide = .4f, .send = .25f}); }
 }
