@@ -308,7 +308,10 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
   });
   window.addEventListener("paste", event => {
-    const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
+    const files = Array.from(event.clipboardData?.files || []).filter(({ type, name }) => {
+      if (type && type !== "application/octet-stream") return type.startsWith("image/");
+      return /\.(jpe?g|png|webp|heic|heif)$/i.test(name);
+    });
     if (event.target.closest?.('input,textarea,[contenteditable]')) return;
     if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();

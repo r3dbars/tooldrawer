@@ -338,11 +338,22 @@ export async function png(canvas, type = "image/png") {
   // Only an OffscreenCanvas has convertToBlob. Firefox gives it an old toBlob
   // too, which never calls back. Safari encodes a page canvas on the page's
   // own thread and freezes it, so try a worker first.
-  const blob = canvas.convertToBlob
-    ? await canvas.convertToBlob({ type, quality: JPG_QUALITY })
-    : await encodePng(canvas, type, JPG_QUALITY) ?? await new Promise((resolve) => canvas.toBlob(resolve, type, JPG_QUALITY));
+  let blob, cleared = false;
+  if (canvas.convertToBlob) blob = await canvas.convertToBlob({ type, quality: JPG_QUALITY });
+  else {
+    // A reset while the worker runs leaves a blank canvas even after the
+    // context returns. Keep a good worker snapshot, but never reread that canvas.
+    const lost = () => { cleared = true; };
+    canvas.addEventListener?.("contextlost", lost);
+    try { blob = await encodePng(canvas, type, JPG_QUALITY); }
+    finally { canvas.removeEventListener?.("contextlost", lost); }
+    if (!blob) {
+      cleared ||= canvas.getContext?.("2d")?.isContextLost?.();
+      if (!cleared) blob = await new Promise(resolve => canvas.toBlob(resolve, type, JPG_QUALITY));
+    }
+  }
   if (!blob?.size) {
-    const e = new Error("Image too large to export.");
+    const e = new Error(cleared ? "Could not save this photo. Try again." : "Image too large to export.");
     reportOnce("output", fault("encode_failed"), {}, e);
     throw e;
   }

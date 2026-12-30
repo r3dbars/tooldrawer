@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { parse } from "acorn";
+import { encodePng } from "../scripts/fixtures/encoders.mjs";
 import { REPO, privateFiles, read } from "./helpers.mjs";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
@@ -111,6 +112,39 @@ test("a recording in progress keeps its tool open", async t => {
   assert.equal(state.activeTab, "voice");
   for (const tool of state.mountedTools.values()) tool.dispose();
   state.mountedTools.clear();
+});
+
+test("image paste falls back to the extension only for missing or generic types", async t => {
+  const { state } = await openShell(t);
+  location.pathname = "/cutout";
+  const opened = [];
+  state.mountedTools.set("cutout", { acceptFiles: (files, { via }) => opened.push({ files, via }) });
+  t.after(() => state.mountedTools.delete("cutout"));
+  let paste;
+  window.addEventListener = (type, run) => { if (type === "paste") paste = run; };
+  const { boot } = await import("../src/ui/boot.js");
+  await boot(null, { syncPage() {} });
+
+  const png = encodePng(32, 16, Buffer.alloc(32 * 16 * 4, 180));
+  const notes = new File(["notes"], "notes.png", { type: "text/plain" });
+  const send = (...files) => {
+    const preventDefault = t.mock.fn();
+    paste({ target: document.body, clipboardData: { files }, preventDefault });
+    return preventDefault.mock.callCount();
+  };
+  assert.equal(send(notes, new File(["text"], "photo.png.txt")), 0);
+  for (const photo of [
+    new File([png], "Sketch.PnG"),
+    new File([png], "copy.png", { type: "application/octet-stream" }),
+    new File([png], "clipboard", { type: "image/png" }),
+  ]) {
+    assert.equal(send(notes, photo), 1, photo.name);
+    assert.equal(opened.length, 1);
+    const { files, via } = opened.pop();
+    assert.equal(via, "paste");
+    assert.equal(files.length, 1);
+    assert.equal(files[0], photo);
+  }
 });
 
 test("copying without the clipboard API leaves the keyboard on the button", async t => {
