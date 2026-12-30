@@ -6,7 +6,7 @@ import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_CODES, ERROR_NAMES, FALLBACK_REASONS,
   ACTIVE_RUN_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
 import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
 import { reportableTool, validRunFields } from "../telemetry/run-schema.js";
@@ -689,6 +689,17 @@ function send(event, action, data) {
     // even if a caller supplied a getter that changes between reads.
     data.tool = eventTool;
     if (!validRunFields(event, action, data.stage, panel)) return false;
+    if (Object.hasOwn(data, "backend")) {
+      const backend = backendLabel(data.backend);
+      if (backend) data.backend = backend;
+      else delete data.backend;
+    }
+    // A fractional measurement or a long suspension must not lose the whole report.
+    for (const key of Object.keys(data)) {
+      if (key !== "ms" && !key.endsWith("_ms")) continue;
+      if (typeof data[key] !== "number") delete data[key];
+      else data[key] = Math.min(key === "blocked_ms" ? 600000 : 86400000, Math.max(0, Math.round(data[key])));
+    }
     // The envelope follows the same rule: a mistaken event, action or tool
     // name is never sent, since it could carry content too.
     if (typeof event !== "string" || typeof action !== "string" || typeof (data.tool ?? tool) !== "string") return false;
@@ -798,7 +809,7 @@ const enums = {
   model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
   asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES, fallback_reason: FALLBACK_REASONS,
   format: ["audio", "video", "image", "text", "application", "other"],
-  err_site: ERROR_SITES,
+  err_site: ERROR_SITES, err_name: ERROR_NAMES, err_code: ERROR_CODES, execution: ["main"],
 };
 // Generated model labels: an unknown string still says a label was sent.
 const modelLabelSets = { model_rev: MODEL_REV_LABELS, model_variant: MODEL_VARIANTS, runtime: RUNTIMES };
@@ -963,6 +974,7 @@ export function modelTimer(model_id, { backend, attempt, load, helper, ...labels
     // A stage the caller timed itself (for example in a Worker) keeps that time.
     const own = typeof extra?.ms === "number" && Number.isFinite(extra.ms) && extra.ms >= 0;
     const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(own ? extra.ms : t - last)) };
+    if (stage === "fallback") Object.assign(fields, clean(extra, ["err_name", "err_code", "execution", "gpu_vendor"]));
     if (stage === "fetch_start") fetchStart = t;
     if (stage === "fetch_done") totals.fetch_ms = own ? fields.ms : Math.round(t - (fetchStart ?? start));
     else if (CUMULATIVE[stage]) totals[CUMULATIVE[stage]] = fields.ms;
@@ -988,7 +1000,7 @@ export function modelTimer(model_id, { backend, attempt, load, helper, ...labels
     mark,
     fail(err, errorStage = "model_fetch", extra) {
       try {
-        if (state === "closed") return;
+        if (state !== "open") return;
         state = "closed";
         const { err_name, err_code, status } = errorFields(err);
         emit("failed", extra, { err_name, err_code, ...(status ? { status } : {}) });

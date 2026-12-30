@@ -1,4 +1,4 @@
-import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
+import { reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
 import { hostChoice } from "./host-choice.js";
 import { limitedDevice } from "./device.js";
@@ -233,7 +233,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     if (!relay) {
       const t = modelTimer(model_id, { backend, attempt, ...labels });
       return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
-        fallback: extra => metric("model_load", "fallback", withTool({ model_id, backend, load: t.load, ...labels, ...extra })),
+        fallback: extra => t.mark("fallback", withTool(extra)),
         fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
     }
     // The outer page cannot see this frame's adapter: send its vendor bucket along.
@@ -590,6 +590,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     speculative = false;
     warming = listener = lastTransfer = loadedEvent = preloadError = null;
     if (pending) pending(aborted());
+    else if (load) {
+      // The failed worker has finished but its replacement has not started.
+      const interrupted = load;
+      load = null;
+      safe(() => interrupted.mark("cancelled"));
+    }
   };
   return {
     canAccelerate,
@@ -739,6 +745,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         });
         chosen(input, true);
         tell("fallback");
+        if (generation !== revision) throw aborted();
         return attempt(input, false, onProgress, 2);
       }
     },
