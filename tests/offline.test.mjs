@@ -305,6 +305,26 @@ const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   : get(path);
 const moments = build => SITE + "/edit-video-runtime/moments-worker.js?v=" + build;
 
+test("an incomplete page or missing video worker leaves the last offline build usable", async () => {
+  const old = gen.APP_BUILD, next = "aaaaaaaaaaaa";
+  const d = device(runtimeSite(old)), first = d.start();
+  await first.install();
+  await first.send({ keep: [moments(old)] });
+  const complete = d.shells();
+  const upgrade = other().replace(`build:"${old}"`, `build:"${next}"`);
+  const html = await (await get("/voice")).text();
+  assert.ok(html.includes("</html>"));
+  d.network = path => path === "/voice" ? new Response(html.split("</html>")[0]) : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /Incomplete tool page/);
+  assert.deepEqual(d.shells(), complete);
+  d.network = path => SITE + path === moments(next) ? new Response("missing", { status: 404 }) : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /HTTP 404/);
+  assert.deepEqual(d.shells(), complete);
+  d.online = false;
+  assert.equal(await (await first.ask(moments(old))).text(), "worker " + old);
+  assert.equal(await (await first.ask("/voice", page)).text(), html);
+});
+
 test("two open tabs keep their own script and video worker through upgrade and rollback", async () => {
   const old = gen.APP_BUILD, next = "aaaaaaaaaaaa", js = withBuildFiles(gen).TOOLS_JS;
   const script = "/tools.js?v=" + gen.JS_VERSION, updated = js + "\n// second build";

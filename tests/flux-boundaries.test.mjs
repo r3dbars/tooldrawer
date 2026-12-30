@@ -10,6 +10,7 @@ async function loadWorker(beta) {
     "/flux/delivery.js": { file: "/static/delivery.js", version: "abc123", type: "text/javascript" },
   } : {};
   const fixture = `export const STATIC_ASSETS = ${JSON.stringify(assets)}, SITE_TOOL_CHUNKS = { shared: [], studio: [], later: [] },
+    DESIGN = { font: "/static/fonts/inter-000000000000.woff2", displayFont: "/static/fonts/inter-display-000000000000.woff2" },
     APP_BUILD = "test", ENGINE_PATH = "/engine", DIRECTORY_HASH = "test", DIRECTORY_HTML_JSON = "{}",
     UI_HTML_JSON = "{}", UI_HASH = "test", STANDALONE_HTML = "<body><!--TOOL_PRELOADS--></body>", VIDEO_LIBRARIES = {};`;
   const hook = registerHooks({

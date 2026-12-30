@@ -17,7 +17,7 @@
 import { isOfflineCode, RUNTIME } from "../tools/offline-code.js";
 import { stillSaved } from "./offline.js";
 
-// scripts/build-html.mjs fills this in: { id, build, libraries, script, pages, files }.
+// scripts/build-html.mjs fills this in: { id, build, libraries, runtime, script, pages, files }.
 const BUILD = __OFFLINE_BUILD__;
 const PAGE_LINKS = Object.keys(BUILD.files).filter(url => url.startsWith("/tools.css?v=") || url.startsWith("/static/fonts/"));
 const PREFIX = "td-offline-", SHELLS = PREFIX + "shell-", SHELL = SHELLS + BUILD.id, CODE = PREFIX + "code-v1";
@@ -80,6 +80,7 @@ async function savePage(cache, path) {
   if (!html.includes(`src="${BUILD.script}"`) || PAGE_LINKS.some(url => !html.includes(`href="${url}"`))) {
     throw Error("Page is from another build");
   }
+  if (!html.includes('id="tool-panels"') || !html.includes("</html>")) throw Error("Incomplete tool page");
   await write(cache, path, bytes, response.headers, await digest(bytes));
 }
 
@@ -122,11 +123,13 @@ async function saveShell(cache, code) {
   // A video tool's worker changes with the build. Bring the ones in use up to date.
   const runtime = new Set();
   for (const { url } of await code.keys()) {
-    const { pathname } = new URL(url);
-    if (new URL(url).origin === origin && RUNTIME.test(pathname)) runtime.add(pathname + "?v=" + (/worker\.js$/.test(pathname) ? BUILD.build : BUILD.libraries));
+    const { origin: source, pathname } = new URL(url);
+    // Skip retired files. A missing file still shipped by this build must stop the update.
+    if (source !== origin || !RUNTIME.test(pathname) || !BUILD.runtime.includes(pathname.split("/").pop())) continue;
+    runtime.add(pathname + "?v=" + (/worker\.js$/.test(pathname) ? BUILD.build : BUILD.libraries));
   }
   await each(runtime, async address => {
-    if (!await read(code, address)) await save(code, address).catch(error => { if (!error.missing) throw error; });
+    if (!await read(code, address)) await save(code, address);
   });
   await cache.put(DONE, Response.json({ at: Date.now(), build: BUILD.build, libraries: BUILD.libraries }));
 }
