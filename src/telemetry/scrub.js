@@ -24,6 +24,8 @@ function scrubOnce(m) {
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|@[\w-]+(?:\.[\w-]+)+|[\w.+-]+@[\w-]+/g, "<email>")
     .replace(/[\w.+-]*:\/\/[^\s'"`)>\]]*/g, "<url>")
     .replace(/www\.[\w-]+(?:\.[\w-]+)+[^\s'"`)>\]]*/gi, "<url>")
+    // Redact quoted text before a filename match can consume the closing quote.
+    .replace(/"(?:[^"\\]|\\.)*"|(?<!\w)'[^'\n]*'(?!\w)|`[^`]*`|“[^”]*”|‘[^’]*’|«[^»]*»/g, "<q>")
     // A bare document or media filename, such as one a library echoes back,
     // before a host rule reads it as a domain or its non-ASCII letters become
     // spaces. Model and code files (.onnx, .wasm, .js, .json) keep their
@@ -33,7 +35,6 @@ function scrubOnce(m) {
     .replace(/(?<![\w@])[\w-]+(?:\.[\w-]+)+(?::\d{1,5}\b(?!:\d)|\/)[^\s'"`)>\]]*/g, "<url>")
     .replace(/\d+(?:\.\d+){3,}(?::\d+)?|localhost\b(?::\d{1,5}\b)?(?:\/[^\s'"`)>\]]*)?/gi, "<url>")
     .replace(/[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|app|dev|ai|co|me|us|uk|de|fr|jp|cn|ru|info|biz|edu|gov|xyz|site|online|cloud|tech|page|link|ly|tv|gg|so|sh)\b(?:[:/][^\s'"`)>\]]*)?/gi, "<url>")
-    .replace(/"(?:[^"\\]|\\.)*"|(?<!\w)'[^'\n]*'(?!\w)|`[^`]*`|“[^”]*”|‘[^’]*’|«[^»]*»/g, "<q>")
     // Never join two runs by deleting what separated them.
     .replace(/[^\x20-\x7e]+/g, " ")
     .replace(/(?:[A-Za-z]:)?(?:[\\/][\w.@%+~-]+){2,}[\\/]?|\b[A-Za-z]:\\[^\s]*|~\/[^\s]*/g, "<path>")

@@ -101,6 +101,7 @@ test("scrubMessage removes links, emails, quoted text, paths, ids and long numbe
     ["Failed to decode canary-7f3a.pdf", "Failed to decode <file>"],
     ["Could not read résumé.docx (page 2)", "Could not read <file> (page 2)"],
     ["Bad cue in clip.final.srt:12", "Bad cue in <file>:12"],
+    ["Cannot open 'Project Cedar'.wav", "Cannot open <q><file>"],
     ["Unable to decode Quindle(2).mp3", "Unable to decode <file>"],
     ["Cannot open takes/Meadow's-demo (2).wav", "Cannot open <file>"],
     ["Cannot open “Quindle (2).WAVE”", "Cannot open <q>"],
