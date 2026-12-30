@@ -489,6 +489,7 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 | `--offline` | `offline: true` | Fail instead of downloading missing models. |
 
 - **To resume or retry**, run the same command or call again. It checks each saved file's SHA-256, skips finished work and retries what failed. There is no resume flag. `skipped` counts files that were already done, and `succeeded` includes them.
+- **When retrying an unfinished step**, ToolDrawer keeps any intermediate file it replaces as a hidden `.tooldrawer-….bak` beside the result. An editor that still has the old file open can save changes there. The manifest lists these copies under `previousOutputs`. Close the editor and check the copies before removing them to reclaim space. Move any edited copy to a new name before retrying.
 - **If the drive fills up**, free some space and repeat the same call. Keep the manifest beside the results. A failed checkpoint save stops the batch before it puts the next result in place.
 - **Wait for a recording to finish saving.** If ToolDrawer detects missing audio in a WAV, RF64, W64, AIFF, MP3, FLAC, Ogg, MP4 or M4A file, it stops before saving the result. Let the copy finish and run the same command again. Some partial recordings look complete, including MP3 and FLAC files cut between frames, files without length information and some streaming formats.
 - **If an input or a result changed** since the last run, the batch keeps the saved file and reports that item as failed. Move the old result or choose another output folder.

@@ -407,3 +407,30 @@ for (const rollback of [false, true]) test(`a late edit survives batch ${rollbac
   await rename(held, join(outputDir, "saved-edit.txt"));
   assert.equal((await run()).succeeded, 1);
 });
+
+test("an editor can still save through an old handle after an interrupted step is replaced", async t => {
+  const { source, execute, run, manifest, outputDir, preview } = await job(t, ["transcribe", "speak"]);
+  const partial = await run({ execute: async (step, options) => {
+    if (step.tool === "speak") throw new Error("Interrupted");
+    await execute(step, options);
+  } });
+  const [{ path }] = partial.items[0].outputs;
+  const editor = await fs.open(path, "r+");
+  try {
+    await writeFile(source, "two");
+    assert.equal((await run()).succeeded, 1);
+    assert.equal((await run()).skipped, 1);
+    await editor.write("six", 0);
+  } finally {
+    await editor.close();
+  }
+  const backup = (await readdir(outputDir)).find(name => name.endsWith(".bak"));
+  assert.ok(backup);
+  assert.ok((await readFile(manifest, "utf8")).includes(backup));
+  assert.equal(await readFile(path, "utf8"), "two");
+  assert.equal(await readFile(join(outputDir, backup), "utf8"), "six");
+  assert.equal((await preview()).items[0].reason, "output_conflict");
+  assert.equal((await run()).firstFailure?.reason, "output_conflict");
+  await rename(join(outputDir, backup), join(outputDir, "saved-edit.txt"));
+  assert.equal((await run()).skipped, 1);
+});
