@@ -306,3 +306,26 @@ test("checks run on GitHub-hosted machines with a read-only token and no secrets
     assert.doesNotMatch(yml, /self-hosted\n|pull_request_target|workflow_run|secrets[.[]|github\.token|github\.repository\b/, name);
   }
 });
+
+test("only the latest matching main push can authorize npm publication", async t => {
+  if (spawnSync("jq", ["--version"]).error?.code === "ENOENT") return t.skip("jq is unavailable");
+  const yml = await read("workflows/publish-npm.yml");
+  const filter = yml.match(/^  CHECK_IS_GREEN: >-\n((?: {4}.+\n)+)/m)[1].trim();
+  const green = { head_sha: "abc", head_branch: "main", event: "push", head_repository: { full_name: "example/tool" },
+    run_number: 1, status: "completed", conclusion: "success" };
+  function check(runs, expected) {
+    const result = spawnSync("jq", ["-e", "--arg", "sha", "abc", "--arg", "repo", "example/tool", filter],
+      { input: JSON.stringify({ workflow_runs: runs }), encoding: "utf8" });
+    assert.equal(result.status, expected ? 0 : 1, result.stderr || JSON.stringify(runs));
+  }
+  check([], false);
+  check([green], true);
+  for (const mismatch of [{ head_sha: "def" }, { head_branch: "dev" }, { event: "pull_request" },
+    { head_repository: { full_name: "fork/tool" } }]) check([{ ...green, ...mismatch }], false);
+  for (const state of [{ status: "in_progress", conclusion: null }, { conclusion: "cancelled" }, { conclusion: "failure" }]) {
+    const newer = { ...green, ...state, run_number: 2 };
+    check([green, newer], false);
+    check([newer, green], false);
+    check([newer, { ...green, run_number: 3 }], true);
+  }
+});
