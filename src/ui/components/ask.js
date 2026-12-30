@@ -1,3 +1,5 @@
+import { showBeside } from "./beside.js";
+
 // A yes or no question in the app's own box. Resolves true only for the yes key.
 // Escape, the first key or a tool switch (it closes .host-save) all mean no, and
 // the browser puts focus back where it was.
@@ -23,6 +25,6 @@ export function ask(title, text, yes, no) {
       resolve(dialog.returnValue === "yes");
     }, { once: true });
     document.body.append(dialog);
-    dialog.showModal();
+    showBeside(dialog);
   });
 }

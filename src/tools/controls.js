@@ -2,6 +2,7 @@ import { markReported } from "../telemetry/reported.js";
 import { outcome, control, firstValue } from "../ui/metrics.js";
 import { legacyCopy } from "../ui/legacy-copy.js";
 import { reportHostError } from "../ui/host-error.js";
+import { showBeside } from "../ui/components/beside.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -64,7 +65,7 @@ export function editGuard(id) {
       if (dialog.returnValue === "discard") go();
     }, { once: true });
     document.body.append(dialog);
-    dialog.showModal();
+    showBeside(dialog);
   };
 }
 

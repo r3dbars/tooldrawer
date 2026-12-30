@@ -34,12 +34,12 @@ export const canPause = () => "Suspending" in WebAssembly && typeof WebAssembly.
 // worker cannot see maxTouchPoints, so an iPad there looks like a Mac. Its browsers
 // do not call themselves Chrome/, though, so it is refused here as well.
 export async function findCard(n = globalThis.navigator, { pause = canPause, wait = FIND_MS } = {}) {
-  const agent = String(n?.userAgent ?? "");
-  if (!/Chrome\/\d/.test(agent) || /Android|iPhone|iPad|iPod|Mobile|Linux|X11|CrOS/.test(agent + " " + (n.platform ?? ""))) return false;
-  if (n.deviceMemory < 8 || !n.gpu || !pause()) return false;
   let timer;
-  const none = new Promise(resolve => { timer = setTimeout(resolve, wait, null); });
   try {
+    const agent = String(n?.userAgent ?? "");
+    if (!/Chrome\/\d/.test(agent) || /Android|iPhone|iPad|iPod|Mobile|Linux|X11|CrOS/.test(agent + " " + (n.platform ?? ""))) return false;
+    if (n.deviceMemory < 8 || !n.gpu || !pause()) return false;
+    const none = new Promise(resolve => { timer = setTimeout(resolve, wait, null); });
     const adapter = await Promise.race([n.gpu.requestAdapter(), none]);
     return !!adapter && !softwareGpu(adapter);
   } catch {
