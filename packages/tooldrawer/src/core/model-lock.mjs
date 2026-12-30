@@ -1,4 +1,4 @@
-import { unlinkSync } from "node:fs";
+import { fstatSync, statSync, unlinkSync } from "node:fs";
 import { open, readFile, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -13,11 +13,16 @@ const GONE_MS = 2000, STALE_MS = 30_000;
 
 export const MODEL_LOCK = Object.freeze({ HEARTBEAT_MS, GONE_MS, STALE_MS });
 
-const held = new Set();
+const held = new Map();
+const sameFile = (a, b) => a && a.dev === b.dev && a.ino === b.ino;
 
 // Free this process's locks when it is about to end without unwinding.
 export function releaseModelLocks() {
-  for (const path of held) try { unlinkSync(path); } catch { /* already gone */ }
+  for (const [path, handle] of held) {
+    try {
+      if (sameFile(fstatSync(handle.fd), statSync(path))) unlinkSync(path);
+    } catch { /* already gone */ }
+  }
   held.clear();
 }
 
@@ -30,6 +35,10 @@ async function ownerIsGone(path) {
   } catch (e) {
     return e.code === "ESRCH";
   }
+}
+
+function sameHeartbeat(a, b) {
+  return sameFile(a, b) && a.mtimeMs === b.mtimeMs;
 }
 
 // One writer per public model per cache, including separate stdio servers.
@@ -47,6 +56,7 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
   await sweepCacheDebris(dir);
   const path = join(dir, ".download-" + digest + ".lock");
   let handle, waited = false;
+  let observed, observedAt;
   while (!handle) {
     signal?.throwIfAborted();
     try {
@@ -56,9 +66,18 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
       // Recover abandoned locks. Even after a long system sleep two writers
       // can only publish verified bytes via atomic rename.
       try {
-        const age = Date.now() - (await stat(path)).mtimeMs;
+        const current = await stat(path);
+        const now = performance.now();
+        // A restart can put the wall clock behind the last heartbeat.
+        // Count elapsed time only while the same lock stays unchanged.
+        if (!sameHeartbeat(observed, current)) {
+          observed = current;
+          observedAt = now;
+        }
+        const age = Math.max(Date.now() - current.mtimeMs, now - observedAt);
         if (lockIsFree(age, await ownerIsGone(path))) {
-          await unlink(path);
+          // Another waiter may have taken over during the owner check.
+          if (sameHeartbeat(current, await stat(path))) await unlink(path);
           continue;
         }
       } catch (e) {
@@ -70,7 +89,7 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
       await delay(100, undefined, { signal });
     }
   }
-  held.add(path);
+  held.set(path, handle);
   // On a full disk the lock stays empty and only its age counts.
   await handle.writeFile(JSON.stringify({ pid: process.pid, host: hostname() })).catch(() => {});
   const heartbeat = setInterval(() => {
@@ -83,11 +102,11 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
     return await work();
   } finally {
     clearInterval(heartbeat);
-    held.delete(path);
+    if (held.get(path) === handle) held.delete(path);
     try {
       const owner = await handle.stat();
       const current = await stat(path);
-      if (current.ino === owner.ino && current.dev === owner.dev) await unlink(path);
+      if (sameFile(current, owner)) await unlink(path);
     } catch {
       // A lock left behind frees itself after STALE_MS. It must not hide how the job ended.
     } finally {

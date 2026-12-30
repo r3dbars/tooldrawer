@@ -71,11 +71,12 @@ const INACTIVITY_TIMEOUT_MS = 30_000;
 const RESUME_BYTES = 2 ** 20;
 const REPO_QA_MODELS_DIR = fileURLToPath(new URL("../../../../dist/qa-models", import.meta.url));
 
-function isExistingDir(dirPath) {
+function isCacheCandidate(dirPath) {
   try {
     return statSync(dirPath).isDirectory();
-  } catch {
-    return false;
+  } catch (err) {
+    // Let lookups distinguish a blocked fallback from an absent file.
+    return nodeErrorCode(err) === "permission_denied";
   }
 }
 
@@ -146,7 +147,7 @@ export function getFallbackCacheDirs() {
   for (const dir of candidates) {
     if (seen.has(dir)) continue;
     seen.add(dir);
-    if (isExistingDir(dir)) existing.push(dir);
+    if (isCacheCandidate(dir)) existing.push(dir);
   }
   return existing;
 }
@@ -156,34 +157,17 @@ function getSearchDirs() {
   return [...new Set(dirs)];
 }
 
-function canRepairCachePath(filePath) {
-  return isInsideDir(getCacheDir(), filePath);
-}
-
-// Read a cached model only if its size and SHA-256 match the pin. A truncated
-// or altered copy in the writable cache is deleted so the next load fetches a
-// clean file instead of failing forever.
-export async function readVerifiedCacheFile(filePath, { expectedBytes = null, expectedSha256, repair = false }) {
-  const drop = async () => { if (repair) await unlink(filePath).catch(() => {}); };
+// A damaged copy is a miss. A concurrent writer may already have repaired
+// the path by the time we finish reading. Only replace it with verified bytes.
+export async function readVerifiedCacheFile(filePath, { expectedBytes = null, expectedSha256, onDenied }) {
   try {
     const info = await stat(filePath);
-    if (!info.isFile()) return null;
-    if (expectedBytes !== null && info.size !== expectedBytes) {
-      await drop();
-      return null;
-    }
+    if (!info.isFile() || (expectedBytes !== null && info.size !== expectedBytes)) return null;
     const bytes = await readFile(filePath);
-    if (expectedBytes !== null && bytes.length !== expectedBytes) {
-      await drop();
-      return null;
-    }
-    if (sha256(bytes) !== expectedSha256) {
-      await drop();
-      return null;
-    }
-    return bytes;
+    if (expectedBytes !== null && bytes.length !== expectedBytes) return null;
+    return sha256(bytes) === expectedSha256 ? bytes : null;
   } catch (err) {
-    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
+    if (onDenied && nodeErrorCode(err) === "permission_denied") onDenied(err);
     return null;
   }
 }
@@ -441,13 +425,16 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
   }
 }
 
-async function lookupCached(file, preferCompact, searchDirs, { repair = false } = {}) {
+export async function lookupCached(file, preferCompact, searchDirs, { offline = false } = {}) {
+  // A blocked copy must not hide a readable compact or fallback copy.
+  let denied;
+  const onDenied = offline ? err => { denied ??= err; } : undefined;
   for (const dir of searchDirs) {
     const standardPath = join(dir, `${file.sha256}.bin`);
     const standardBytes = await readVerifiedCacheFile(standardPath, {
       expectedBytes: file.bytes,
       expectedSha256: file.sha256,
-      repair: repair && canRepairCachePath(standardPath),
+      onDenied,
     });
     if (standardBytes) {
       return {
@@ -464,7 +451,7 @@ async function lookupCached(file, preferCompact, searchDirs, { repair = false } 
       const compactPath = join(dir, `${file.compact.decoded}.bin`);
       const compactBytes = await readVerifiedCacheFile(compactPath, {
         expectedSha256: file.compact.decoded,
-        repair: repair && canRepairCachePath(compactPath),
+        onDenied,
       });
       if (compactBytes) {
         return {
@@ -477,6 +464,12 @@ async function lookupCached(file, preferCompact, searchDirs, { repair = false } 
         };
       }
     }
+  }
+  if (denied) {
+    throw coded(new ToolError("ToolDrawer can't read the model cache.", {
+      code: "cache_error", cause: denied,
+      hint: "Check permissions on the model file and its parent folders, or set TOOLDRAWER_CACHE_DIR to a folder with a readable copy.",
+    }), "permission_denied");
   }
   return null;
 }
@@ -596,7 +589,7 @@ async function fetchAssetImpl(
   // Fault probes must exercise the configured cache even when browser QA has a verified copy.
   const searchDirs = allowFallbackCache ? getSearchDirs() : [cacheDir];
 
-  const lookup = () => lookupCached(file, preferCompact, searchDirs, { repair: true });
+  const lookup = () => lookupCached(file, preferCompact, searchDirs, { offline });
   const cached = await lookup();
   if (cached) return cached;
 

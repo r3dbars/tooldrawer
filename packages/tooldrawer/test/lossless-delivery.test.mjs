@@ -19,7 +19,7 @@ const pin = {
   parts: [Buffer.from(sha256(raw), "hex").toString("base64")],
 };
 
-async function fixture(t, loader, serve) {
+async function fixture(t, loader, serve, weights = pin) {
   const dir = await mkdtemp(join(tmpdir(), "td-lossless-"));
   for (const key of ["TOOLDRAWER_CACHE_DIR", "QA_MODEL_DIR"]) {
     const previous = process.env[key];
@@ -30,7 +30,7 @@ async function fixture(t, loader, serve) {
     });
   }
   t.after(() => rm(dir, { recursive: true, force: true }));
-  manifest.losslessFixture = { mirror: true, revision: "1".repeat(40), files: { weights: pin } };
+  manifest.losslessFixture = { mirror: true, revision: "1".repeat(40), files: { weights } };
   t.after(() => { delete manifest.losslessFixture; });
   const [model] = expandOriginModels({ losslessFixture: manifest.losslessFixture });
   const calls = [];
@@ -88,6 +88,25 @@ for (const loader of ["fetchAsset", "fetchOriginModel"]) {
     assert.deepEqual(calls.map(c => c.gzip), [true, false, false]);
   });
 }
+
+for (const oversized of [false, true]) test(`a ${oversized ? "long" : "short"} 200 after ignoring Range keeps verified blocks for the next run`, async t => {
+  const head = Buffer.alloc(4 * 1024 * 1024, 31);
+  const whole = Buffer.concat([head, raw]);
+  const range = `bytes=${head.length}-`;
+  // The mirror drops just past one block. The origin ignores Range and returns the wrong length.
+  const replay = oversized ? Buffer.concat([whole, Buffer.alloc(1)]) : head.subarray(0, 65536);
+  const replies = [whole.subarray(0, head.length + 17), replay, whole];
+  const { calls, load } = await fixture(t, "fetchOriginModel", n => new Response(replies[n - 1]), {
+    bytes: whole.length, sha256: sha256(whole),
+    parts: [Buffer.from(sha256(head), "hex").toString("base64"), ...pin.parts],
+  });
+  await assert.rejects(load(), { errCode: oversized ? "size_mismatch" : "truncated" });
+  await assert.rejects(load(true), { errCode: "offline" });
+  const result = await load();
+  assert.deepEqual(await readFile(result.path), whole);
+  assert.deepEqual((await load(true)).bytes, whole);
+  assert.deepEqual(calls.map(c => c.range), [null, range, range]);
+});
 
 test("a late gzip trailer error never resumes past the last byte", async t => {
   let sent = false;
