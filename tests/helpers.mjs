@@ -101,6 +101,7 @@ export class Element extends EventTarget {
   nodes = []; attributes = {}; dataset = {}; className = ""; value = ""; hidden = false; clicks = 0;
   style = { setProperty() {}, removeProperty() {} };
   classList = {
+    contains: name => this.classes().includes(name),
     add: (...names) => { this.className = [...this.classes(), ...names].join(" "); },
     remove: (...names) => { this.className = this.classes().filter(name => !names.includes(name)).join(" "); },
     toggle: (name, on = !this.classes().includes(name)) => this.classList[on ? "add" : "remove"](name),
@@ -118,6 +119,7 @@ export class Element extends EventTarget {
       if (tag !== "input" && !attributes.endsWith("/")) open.push(node);
     }
   }
+  get parentElement() { return this.parent ?? null; }
   get children() { return this.nodes.filter(n => n instanceof Element); }
   get childElementCount() { return this.children.length; }
   get firstChild() { return this.nodes[0] ?? null; }
@@ -146,6 +148,7 @@ export class Element extends EventTarget {
   removeAttribute(name) { delete this.attributes[name]; }
   classes() { return this.className.split(" ").filter(Boolean); }
   is(name) { return name[0] === "#" ? this.attributes.id === name.slice(1) : name[0] === "." ? this.classes().includes(name.slice(1)) : this.tag === name; }
+  closest(name) { return this.is(name) ? this : this.parent?.closest(name) ?? null; }
   all() { return this.children.flatMap(n => [n, ...n.all()]); }
   querySelectorAll(query) {
     const found = query.split(",").flatMap(selector => selector.trim().split(" ").reduce((from, name) => from.flatMap(n => n.all().filter(n => n.is(name))), [this]));

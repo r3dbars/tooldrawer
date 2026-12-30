@@ -33,6 +33,7 @@ test("a second press on Save right after its download started saves nothing", as
 
   click(saveKey); click(saveKey);
   assert.equal(files, 1, "a double press");
+  t.mock.timers.tick(1900);
   click(play); click(play);
   assert.equal(plays, 2, "other buttons take every press");
   click(saveKey);
@@ -40,7 +41,10 @@ test("a second press on Save right after its download started saves nothing", as
   for (const fn of heard.input) fn({});
   click(saveKey);
   assert.equal(files, 3, "after a field changed");
-  t.mock.timers.tick(2000);
+  t.mock.timers.tick(101);
+  click(saveKey);
+  assert.equal(files, 3, "an older timer cannot unlock the replacement save");
+  t.mock.timers.tick(1899);
   click(saveKey);
   assert.equal(files, 4, "a moment later, a second copy");
   // A long save can end while another button was pressed last.
@@ -126,6 +130,47 @@ test("a slow save belongs to the key that started it", async (t) => {
   small.release();
   await saved;
   assert.deepEqual([small.dataset.saved, copy.dataset.saved, notice.classList.on, notice.textContent], [undefined, undefined, false, "Saved"]);
+  settle();
+
+  // A cancelled link or a thrown error must leave Save available immediately.
+  const revoked = [];
+  URL.revokeObjectURL = url => revoked.push(url);
+  const create = document.createElement;
+  const retry = slow("Save clip", true);
+  const capture = new Set();
+  document.defaultView = {
+    addEventListener(type, fn, early) { if (type === "click" && early) capture.add(fn); },
+    removeEventListener(type, fn, early) { if (type === "click" && early) capture.delete(fn); },
+  };
+  for (const phase of ["capture", "bubble", "throw"]) {
+    let removed = false;
+    document.createElement = () => ({
+      click() {
+        if (phase === "throw") throw new Error("Download failed");
+        const event = new Event("click", { cancelable: true });
+        Object.defineProperty(event, "target", { value: this });
+        for (const fn of capture) fn(event);
+        if (phase === "bubble") this.onclick?.(event);
+        event.preventDefault(); // A listener higher up the page.
+      },
+      remove() { removed = true; },
+    });
+    const done = press(retry);
+    retry.release();
+    if (phase !== "throw") assert.equal(await done, false);
+    else await assert.rejects(done, /Download failed/);
+    assert.equal(capture.size, 0);
+    assert.equal(removed, true);
+    assert.equal(retry.dataset.saved, undefined);
+    assert.equal(notice.textContent, "");
+  }
+  assert.deepEqual(revoked, ["blob:mock", "blob:mock", "blob:mock"]);
+  document.createElement = create;
+  const retried = press(retry);
+  retry.release();
+  assert.equal(await retried, true);
+  assert.equal(retry.dataset.saved, "Saved");
+  assert.equal(capture.size, 0);
   settle();
 
   // A chat app that refuses the file is not a save, and one that takes it is.

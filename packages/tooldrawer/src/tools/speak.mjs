@@ -151,6 +151,7 @@ async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   signal?.throwIfAborted();
 
   const active = await openGraph(modelAsset, FLOAT_IS_FASTER).catch((error) => {
+    signal?.throwIfAborted();
     if (!FLOAT_IS_FASTER) throw error;
     // The verified file itself still works, only slower.
     noteFallbacks([{ from: "other", to: "cpu", reason: "session_failed" }]);
@@ -178,18 +179,22 @@ function elapsedMs(started) {
   return Math.max(0, Math.round(performance.now() - started));
 }
 
-function abortError(signal) {
-  signal?.throwIfAborted();
-  throw signal?.reason ?? new DOMException("This operation was aborted", "AbortError");
-}
-
-function aborted(signal) {
-  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
-  return new Promise((_, reject) => {
-    signal.addEventListener("abort", () => {
-      reject(signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
-    }, { once: true });
+async function waitForLoad(pending, signal, onAbort) {
+  if (!signal) return pending;
+  signal.throwIfAborted();
+  let cancel;
+  const aborted = new Promise((_, reject) => {
+    cancel = () => {
+      onAbort?.();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
   });
+  try {
+    return await Promise.race([pending, aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 // Offline misses name a prepare command. Shared loads keep one fetch, then each
@@ -214,13 +219,18 @@ export function voiceSessionCache(load) {
 
   function startSlot(opts) {
     const compact = Boolean(opts.compact);
-    const entry = { compact, offline: Boolean(opts.offline), joins: 0 };
-    entry.pending = Promise.resolve().then(() => load({
-      compact,
-      offline: entry.offline,
-      onProgress: opts.onProgress,
-      voiceId: opts.voiceId,
-    })).then(loaded => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const entry = { compact, offline: Boolean(opts.offline), joins: 0, controller };
+    entry.pending = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return load({ compact, offline: entry.offline, onProgress: opts.onProgress, voiceId: opts.voiceId, signal });
+    }).then(async loaded => {
+      // Native session creation can finish after the download was cancelled.
+      if (signal.aborted) {
+        await loaded.engine?.active.session.release().catch(() => {});
+        signal.throwIfAborted();
+      }
       entry.loaded = loaded;
       return loaded;
     }, error => {
@@ -239,21 +249,18 @@ export function voiceSessionCache(load) {
       if (!held) return;
       held = false;
       entry.joins--;
-      // Leave an in-flight load running. The next call can still join it.
-      // Catch so a failure after every waiter left is not unhandled.
-      if (entry.joins === 0 && !entry.loaded) entry.pending.catch(() => {});
+      // Detach before aborting so an immediate retry starts a fresh load.
+      if (!entry.joins && !entry.loaded && slots.get(entry.compact) === entry) {
+        slots.delete(entry.compact);
+        entry.controller.abort();
+      }
     };
     try {
-      const loaded = opts.signal
-        ? await Promise.race([entry.pending, aborted(opts.signal)])
-        : await entry.pending;
+      const loaded = await waitForLoad(entry.pending, opts.signal, drop);
       opts.signal?.throwIfAborted();
       return { ...loaded, cachedModel: Boolean(loaded.initialCached), warmSession: false };
     } catch (error) {
-      if (opts.signal?.aborted) {
-        drop();
-        abortError(opts.signal);
-      }
+      opts.signal?.throwIfAborted();
       throw retargetOfflineHint(error, opts);
     } finally {
       drop();
@@ -272,7 +279,7 @@ export function voiceSessionCache(load) {
       // A different mode may retry a failed load. Only this caller's
       // cancellation should interrupt the wait for that decision.
       const settled = entry.pending.then(() => {}, () => {});
-      await (opts.signal ? Promise.race([settled, aborted(opts.signal)]) : settled);
+      await waitForLoad(settled, opts.signal);
       return getSession(opts);
     }
     if (!entry?.pending) entry = startSlot(opts);

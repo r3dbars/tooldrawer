@@ -20,7 +20,8 @@ test("every hosted job is listed with the flags GitHub gives it", () => {
     ["check:unit-and-gates", "26", "--part unit-and-gates --shard 1/2"], ["check:unit", "26", "--part unit --shard 2/2"],
     ["check:package", "26", "--part package"]]);
   const cells = all.filter(job => job.workflow === "Local package");
-  assert.equal(cells.length, 11);
+  assert.equal(cells.length, 13);
+  assert.deepEqual(cells.filter(job => job.os === "windows-11-arm").map(job => job.node), ["22", "24"]);
   assert.deepEqual(cells.filter(job => job.id === "local-package:20.12.0").map(job => job.os), ["ubuntu-latest"]);
   assert.deepEqual(cells.filter(job => !job.id).map(job => job.name), ["Read the Node floor", "Clean container"]);
 });
@@ -86,10 +87,10 @@ test("jobs get no tokens", () => {
   assert.deepEqual([env.PATH.split(":")[0], env.TOOLDRAWER_DIAGNOSTICS], ["/n/bin", "audit"]);
 });
 
-test("five initial jobs cover every gate and both test inventories before the nine package cells", () => {
+test("five initial jobs cover every gate and both test inventories before the eleven package cells", () => {
   const all = jobs(), parts = all.filter(j => j.args);
   assert.equal(all.filter(j => !j.needs).length, 5);
-  assert.equal(all.filter(j => j.needs === "engines").length, 9);
+  assert.equal(all.filter(j => j.needs === "engines").length, 11);
   assert.deepEqual(new Set(parts.flatMap(j => CI_PARTS[j.args[2]])), new Set(STEPS));
   for (const job of parts) {
     const count = CI_PARTS[job.args[2]].length;
@@ -188,7 +189,7 @@ test("a passing run writes a receipt for this commit that leaves Linux to GitHub
   const { status, stdout, stderr } = run(["--run", "check:package", "--json"], { SECRET: "x" });
   assert.equal(status, 0, stderr);
   const receipt = JSON.parse(stdout);
-  assert.deepEqual([receipt.commit, receipt.passed, receipt.hosted.length, receipt.results[0].skipped], [head, true, 14, 0]);
+  assert.deepEqual([receipt.commit, receipt.passed, receipt.hosted.length, receipt.results[0].skipped], [head, true, 16, 0]);
   assert.deepEqual(receipt.hosted.filter(job => job.local !== "not run").map(job => [job.name, job.local, job.evidence]), [["package", "passed", "partial"]]);
 });
 

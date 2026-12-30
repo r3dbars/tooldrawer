@@ -331,7 +331,7 @@ test("@transcribe @retry Speech to Text proves real export words, timing, decode
     forbiddenPhrases: ["podcast", "closet", "studio"],
     minWords: 18,
   });
-  await expect(page.locator("#tx-meta")).toHaveText(`Sample · ${jfkCheck.words} words`);
+  await expect(page.locator("#tx-meta span")).toHaveText(["Sample", `${jfkCheck.words} words`]);
 
   // Verify review player timing, seeking, playback advance, decoded length, signal and clipping.
   const audio = page.locator("#tx-original");
@@ -366,7 +366,7 @@ test("@transcribe @retry Speech to Text proves real export words, timing, decode
 
   // 2. Retry / replace with a second saved fixture (podcast.mp3): verify new words, timing, no stale output.
   await page.locator("#tx-file").setInputFiles(FIXTURES.podcast);
-  await expect(page.locator("#tx-meta")).toHaveText(/^podcast\.mp3 · \d+ words$/, { timeout: 120_000 });
+  await expect(page.locator("#tx-meta span")).toHaveText(["podcast.mp3", /^\d+ words$/], { timeout: 120_000 });
   await expect(page.locator("#tx-err")).toBeHidden();
 
   const podcastShown = await output.innerText();
@@ -381,7 +381,7 @@ test("@transcribe @retry Speech to Text proves real export words, timing, decode
     forbiddenPhrases: ["americans", "country"],
     minWords: 8,
   });
-  await expect(page.locator("#tx-meta")).toHaveText(`podcast.mp3 · ${podcastCheck.words} words`);
+  await expect(page.locator("#tx-meta span")).toHaveText(["podcast.mp3", `${podcastCheck.words} words`]);
 
   await expect.poll(() => audio.evaluate(a => a.readyState >= 1 && Number.isFinite(a.duration) && a.duration < 6)).toBe(true);
   const podcastDuration = await audio.evaluate(a => a.duration);

@@ -765,12 +765,17 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
   });
 
   it("reports a client that fails, an app that is missing and an unknown name", async () => {
-    await program("codex", 'echo "config is locked" >&2; exit 1');
+    await program("codex", 'echo "canary config is locked" >&2; exit 1');
     const failed = await json("codex", "--yes");
     assert.equal(failed.code, 1);
     assert.equal(failed.ok, false);
-    assert.equal(failed.clients[0].message, "config is locked");
-    assert.equal(failed.error.message, "Codex: config is locked");
+    assert.match(failed.clients[0].message, /setup command failed/);
+    assert.equal(failed.error.message, "Codex: " + failed.clients[0].message);
+    assert.doesNotMatch(JSON.stringify(failed), /canary/);
+    await program("codex", 'echo "canary transcript"; exit 1');
+    const terminal = await run("codex", "--yes");
+    assert.equal(terminal.code, 1);
+    assert.doesNotMatch(terminal.stdout + terminal.stderr, /canary/);
 
     const missing = await json("gemini", "--yes");
     assert.equal(missing.code, 1);
@@ -789,12 +794,13 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
 
   it("reports a server that does not start", async () => {
     await cursor();
-    await program("npx", 'echo "npm error 404 Not Found" >&2; exit 1');
+    await program("npx", 'echo "npm error 404 for /canary/config" >&2; exit 1');
     const result = await json("cursor", "--yes");
     assert.equal(result.code, 1);
     assert.equal(result.clients[0].status, "added");
-    assert.deepEqual(result.check, { ok: false, message: "npm error 404 Not Found" });
-    assert.match(result.error.message, /did not start: npm error 404/);
+    assert.deepEqual(result.check, { ok: false, message: "The server did not return its list of tools." });
+    assert.match(result.error.message, /did not start/);
+    assert.doesNotMatch(JSON.stringify(result), /canary/);
     assert.match(result.error.hint, /tooldrawer doctor/);
   });
 
@@ -803,13 +809,20 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
     const cache = path.join(home, "npm cache");
     sandbox({ extraEnv: { npm_config_offline: "true", npm_config_cache: cache, npm_config_userconfig: "ignored", UNRELATED: "ignored" } });
     await program("npx", `printf '%s\\n' "$npm_config_offline" "$npm_config_cache" "$npm_config_userconfig" "$UNRELATED" > "${home}/check-env"
-echo "npm error code ENOTCACHED" >&2
+echo "warning about /canary/config" >&2
+echo "npm error code ENOTCACHED for canary" >&2
 exit 1`);
     const result = await json("cursor", "--yes");
     assert.equal(result.code, 1);
     assert.deepEqual((await read(path.join(home, "check-env"))).split("\n"), ["true", cache, "", "", ""]);
     assert.equal(result.clients[0].status, "added");
     assert.ok(result.error.hint.includes(LOCAL_PREFETCH));
+    assert.equal(result.check.message, "npm reported ENOTCACHED.");
+    assert.doesNotMatch(JSON.stringify(result), /canary/);
+    const terminal = await run("cursor", "--yes");
+    assert.equal(terminal.code, 1);
+    assert.ok(terminal.stdout.includes(LOCAL_PREFETCH));
+    assert.doesNotMatch(terminal.stdout + terminal.stderr, /canary/);
     assert.match(result.error.hint, /same npm cache/);
     assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
     const before = await read(cursorFile);

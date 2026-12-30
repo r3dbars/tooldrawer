@@ -1,3 +1,6 @@
+import { packSearchPathsModule } from "./compact-chat.mjs";
+import { SEARCH_PATHS } from "../src/search-paths.js";
+import { CONTROLS } from "../src/telemetry/controls/index.js";
 import { fluxBetaEnabled } from "./build-cache.mjs";
 import { buildHome } from "./build-home.mjs";
 import crypto from "node:crypto";
@@ -17,7 +20,12 @@ function fontAsset(name) {
 export const inter = fontAsset("inter"), interDisplay = fontAsset("inter-display");
 
 // Keep presentation assets in the same versioned build as the tool bundles.
-export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
+export async function siteAssets(ui, minifyCss, appBuild, outputs) {
+  const chunkOf = outputs && (file => {
+    const hit = Object.entries(outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
+    if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
+    return "/" + path.basename(hit[0]);
+  });
   const read = file => ui("atelier/" + file);
   const css = (...names) => minifyCss(names.map(name => read(name + ".css")).join("\n"));
   const craft = (...names) => minifyCss(names.map(name => ui("craft/" + name + ".css")).join("\n"));
@@ -26,6 +34,17 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
   const build = await Bun.build({
     entrypoints: ["home/start.js", "ui/craft/pages.js", "ui/craft/info.js"].map(p => path.join(root, "src", p)),
     plugins: chunkOf ? [{ name: "shared-chunks", setup(builder) {
+      // Audit links need the task paths, never the guide titles.
+      builder.onLoad({ filter: /\/src\/search-paths\.js$/ }, () => ({
+        contents: packSearchPathsModule(SEARCH_PATHS), loader: "js",
+      }));
+      // These pages use the directory, sound and diagnostics controls only.
+      // Filter the validated list here, leaving tool panels and the collector untouched.
+      const controls = CONTROLS.filter(id => /^(atelier|extras|diagnostics)\./.test(id));
+      builder.onLoad({ filter: /\/src\/telemetry\/controls\/index\.js$/ }, () => ({
+        contents: `export const CONTROL_SET = new Set(${JSON.stringify(controls)})`,
+        loader: "js",
+      }));
       // Use the same versioned client for the directory and information pages.
       // The directory-only module imports the metrics instance that client starts.
       builder.onResolve({ filter: /\/(info|metrics)\.js$/ }, ({ importer }) => {

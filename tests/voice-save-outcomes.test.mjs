@@ -492,6 +492,27 @@ test("a blocked browser download reports the completed take and keeps the filena
   assert.equal(latestOutcome().saved, "no");
 });
 
+test("a cancelled browser click leaves the take unsaved and reports only a decline", t => {
+  const host = setup(t);
+  setHostSave(undefined);
+  begin("voice", "script")("ready");
+  document.defaultView = new EventTarget();
+  document.createElement = tag => Object.assign(new FakeNode(tag), {
+    click() {
+      const event = new Event("click", { cancelable: true });
+      Object.defineProperty(event, "target", { value: this });
+      document.defaultView.dispatchEvent(event);
+      event.preventDefault();
+    },
+  });
+  assert.equal(save(wav(), NAME), false);
+  const rows = host.exports();
+  assert.deepEqual(rows.map(row => row.action), ["requested", "declined"]);
+  assertFinished(rows[1], "declined", false);
+  assert.equal(latestOutcome().saved, "no");
+  assert.ok(!JSON.stringify(rows).includes(NAME));
+});
+
 test("browser saves mark the matching take only, including after restoring an earlier take", t => {
   const host = setup(t);
   setHostSave(undefined);
@@ -575,4 +596,34 @@ test("same take survives decline, stopped write, write failure, close failure an
   assert.deepEqual(host.exports().map(e=>e.action).filter(a=>!submitted.includes(a)),["declined","unconfirmed","failed","failed","host_confirmed"]);
   const logged = JSON.stringify(events.slice(start));
   for (const value of [NAME,bytes.subarray(0,30).toString("base64")]) assert.ok(!logged.includes(value));
+});
+
+for (const local of [true, false]) test("unreadable text offers browser recovery and fresh consent, local link " + local, async t => {
+  const host = setup(t, call => call.resolve({}));
+  const text = "Synthetic meeting notes";
+  const file = new Blob([text], { type: "text/plain" });
+  const fail = async () => { throw new DOMException(text, "NotReadableError"); };
+  const read = t.mock.method(file, "arrayBuffer", fail);
+  t.mock.method(file, "text", fail);
+  if (!local) t.mock.method(URL, "createObjectURL", () => { throw new Error("No local link"); });
+  const start = events.length;
+  const saving = save(file, "notes.txt");
+  await host.click("Save");
+  assert.deepEqual(host.controls(), local ? ["Download", "Open tool", "Close"] : ["Open tool", "Close"]);
+  assert.doesNotMatch(host.message(), /select and copy/i);
+  assert.match(host.message(), /browser/);
+  assert.equal(document.activeElement.textContent, "Close");
+  host.click("Close");
+  assert.equal(await saving, false);
+  assert.deepEqual(host.exports().map(e => e.action), ["requested", "dialog_opened", "approved", "failed"]);
+
+  read.mock.restore();
+  const retry = save(file, "notes.txt");
+  assert.deepEqual(host.calls, []);
+  await host.click("Save");
+  assert.equal(await retry, true);
+  assert.equal(host.calls.length, 1);
+  assert.equal(host.calls[0].params.contents[0].resource.text, text);
+  flush();
+  assert.ok(!JSON.stringify(events.slice(start)).includes(text));
 });

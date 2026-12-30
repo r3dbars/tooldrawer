@@ -13,6 +13,7 @@ import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CLOCK, readWav, wavBytes } from "./media.mjs";
+import { stereoCleanup } from "./stereo.mjs";
 import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -24,6 +25,7 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const BROWSER = {
   "transcribe.wav": { task: "transcribe", name: "clean", rate: 16000 },
   "clean-audio.wav": { task: "cleanup", name: "10dB", rate: 48000 },
+  "clean-audio-stereo.wav": { task: "cleanup", name: "10dB", rate: 48000, stereo: true },
   "cutout.png": { task: "cutout", name: "striped" },
 };
 
@@ -55,7 +57,7 @@ async function browserInputs(files) {
     const page = await inputPage(browser);
     const out = {};
     for (const file of files) {
-      const { task, name, rate } = BROWSER[file];
+      const { task, name, rate, stereo } = BROWSER[file];
       const got = await page.evaluate(async ({ task, name, rate }) => {
         const { fixtures } = await import("/fixtures.mjs");
         const c = (await fixtures(task)).find(x => x.name === name);
@@ -64,7 +66,8 @@ async function browserInputs(files) {
         const url = c.input instanceof HTMLCanvasElement ? c.input.toDataURL("image/png") : c.input;
         return url.split(",")[1];
       }, { task, name, rate });
-      out[file] = rate ? wavBytes(Float32Array.from(got), rate) : Buffer.from(got, "base64");
+      if (stereo) out[file] = stereoCleanup(Float32Array.from(got));
+      else out[file] = rate ? wavBytes(Float32Array.from(got), rate) : Buffer.from(got, "base64");
     }
     return out;
   } finally {

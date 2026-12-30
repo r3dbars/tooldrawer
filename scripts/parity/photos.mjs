@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { maskScores } from "../bench/metrics.mjs";
 import { readImage, sha256 } from "./media.mjs";
+import { finishedBackend } from "./backend.mjs";
 import reference from "./upscale-reference.json" with { type: "json" };
 
 export function pngDiff(x, y) {
@@ -30,6 +31,14 @@ export function pngDiff(x, y) {
 export const fingerprint = ({ width, height, rgba }) => ({ width, height, sha256: sha256(rgba) });
 const profile = { web: "web", panel: "panel", directory: "panel", cli: "package", "local-mcp": "package" };
 
+// A hardware adapter can still lead to CPU execution. Use the upscaler's
+// completed step for this save, ignoring model loads and failed attempts.
+export function upscaleBackend(events, from = 0) {
+  const done = events.find((e, i) => i >= from && e.tool === "upscale" &&
+    e.event === "run_finished" && e.action === "step_complete");
+  if (done?.backend === "wasm" || done?.backend === "webgpu") return done.backend;
+}
+
 // Match the normal website save against a separate CPU save of this exact input.
 // On a CPU-only machine require exact agreement and report that no GPU ran.
 export function checkDefault(tool, cpu, normal, backend, limits) {
@@ -53,6 +62,15 @@ export function checkDefault(tool, cpu, normal, backend, limits) {
   return report;
 }
 
+// The exact picture a surface must save. The package has one per backend, chosen by the backend that
+// finished. A backend nobody has measured has no reference, so its save cannot pass.
+export function referenceFor(surface, backend) {
+  const { backends, ...target } = reference[profile[surface]];
+  if (!backends) return target;
+  const sha256 = Object.hasOwn(backends, backend) ? backends[backend] : null;
+  return { ...target, sha256, ...(!sha256 && { unverified: backend ? `no measured reference for ${backend}` : "the finished backend was not recorded" }) };
+}
+
 export async function inspectPhotos(c, results, dir, limits) {
   const outputs = {};
   for (const surface of c.surfaces) {
@@ -60,10 +78,13 @@ export async function inspectPhotos(c, results, dir, limits) {
     const image = results[surface].image = await readImage(results[surface].bytes);
     const actual = outputs[surface] = fingerprint(image);
     if (c.tool === "upscale") {
-      const target = reference[profile[surface]];
+      if (profile[surface] === "package") actual.backend = finishedBackend(
+        await readFile(join(dir, surface + ".backend.json"), "utf8").then(JSON.parse).catch(() => null)) ?? null;
+      const target = referenceFor(surface, actual.backend);
       actual.model = "Real-ESRGAN 4×";
       actual.sizeMatch = actual.width === target.width && actual.height === target.height;
       actual.pixelMatch = actual.sha256 === target.sha256;
+      if (target.unverified) actual.unverified = target.unverified;
     }
   }
   if (!outputs.web) return { outputs };

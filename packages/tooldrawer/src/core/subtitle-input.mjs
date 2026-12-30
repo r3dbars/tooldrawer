@@ -14,7 +14,10 @@ export function subtitleWords(source) {
   const clock = value => {
     const match = /^(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{1,3})$/.exec(String(value ?? "").replace(/^\uFEFF/, "").trim());
     if (!match || +match[2] >= 60 || +match[3] >= 60) throw cueError("Invalid subtitle time.");
-    return Number(match[1] ?? 0) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4].padEnd(3, "0")) / 1000;
+    const seconds = Number(match[1] ?? 0) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+    const ms = seconds * 1000 + Number(match[4].padEnd(3, "0"));
+    if (!Number.isSafeInteger(ms)) throw cueError("Invalid subtitle time.");
+    return ms / 1000;
   };
   const words = [];
   const vtt = isWebVtt(source);

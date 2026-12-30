@@ -6,19 +6,20 @@ import { loadModel, showModelNote, refreshModelNote, stopModelDownloads, forgetO
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
 import { websiteArt } from "../website-art.js";
-import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
+import { opened, metric, outcome, canGiveFeedback, reportError, control } from "./metrics.js";
 import { reportHostError as hostFailed } from "./host-error.js";
 import { legacyCopy } from "./legacy-copy.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
+import { rememberReturnTool } from "./focus.js";
 import { setOutcomeSink, holdOutcomes, outcomeContext } from "./run-outcome.js";
 import { getLibrary, loadLibrary } from "./app-extras.js";
 import { chatRow } from "./chat-limits.js";
 import { canCompile, diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, toolById, loadTool, catalogReady, startingToolsCount, isWebsiteApp, websiteIntroFor } from "../tools/registry.js";
-import { browserLink } from "../tools/controls.js";
+import { browserLink, focusIfLost } from "../tools/controls.js";
 import { ownedBuckets } from "../tools/model-storage.js";
 import { savedCache } from "./offline.js";
 import { tick } from "./sfx.js";
@@ -341,7 +342,13 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
         showOpening();
         if (keepsRecording(tabId)) return dropStep();
       }
-      if (toolById(tabId)) setActiveTab(tabId, playSound, { updateUrl });
+      if (!toolById(tabId)) return;
+      // Someone can tab back into the old panel after the drawer closes.
+      // Capture focus before deactivation can hide the editor.
+      const focused = site ? document.activeElement : null;
+      const panel = focused?.closest("main[data-panel]");
+      setActiveTab(tabId, playSound, { updateUrl });
+      if (panel?.hidden) focusIfLost(switchBtn, focused, { preventScroll: true });
     }, err => {
       // Ignore a superseded download, but still handle errors during mount.
       if (!site || state.pendingTab === target) throw err;
@@ -395,8 +402,8 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
 // tied to the run that produced the result. Never blocks the tool.
 function offerFeedback(panel, id) {
   try {
-    if (!reporting(id)) return;
     panel.querySelector(":scope > .td-feedback")?.remove();
+    if (!canGiveFeedback(id)) return;
     const report = outcome("feedback", id);
     const box = document.createElement("div");
     box.className = "td-feedback";
@@ -416,6 +423,7 @@ function offerFeedback(panel, id) {
       b.title = name;
       b.addEventListener("click", () => {
         if (voted) return;
+        if (!canGiveFeedback(id)) { box.remove(); return; }
         voted = true;
         box.querySelectorAll("button").forEach((x) => x.remove());
         label.textContent = "Thanks";
@@ -577,6 +585,10 @@ export function syncSwitcher(tabId) {
 
 export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = createDrawer(state, {
   chooseTool, canWriteUrl, tick,
+  onToggle: typeof __SITE_BUILD__ !== "undefined" ? undefined : open => {
+    // Clear the previous library pick before a touch drawer adds its own history step.
+    if (directoryBuild && open && state.activeTab === "home" && canWriteUrl()) rememberReturnTool(null);
+  },
   chatRow: id => typeof __SITE_BUILD__ !== "undefined" ? {} : chatRow(id, chatLimits()),
   onSearch() {
     if (!drawerSearch.value.trim()) return;
@@ -681,6 +693,7 @@ export function showLibrary() {
     panel.dataset.panel = "home";
     panelsEl.append(panel);
     home = lib(panel, id => {
+      if (directoryBuild && canWriteUrl()) rememberReturnTool(id);
       chooseTool(id);
       switchBtn.focus({ preventScroll: true });
     }, copyText, () => diagnostics(state.connected, canSendContext()), clearDownloads,

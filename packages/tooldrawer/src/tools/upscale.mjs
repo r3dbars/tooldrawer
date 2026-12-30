@@ -7,7 +7,7 @@ import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { IMAGE_TYPES, imageError } from "../core/image-error.mjs";
 import { heifDisplaySize, shouldDecodeHevc } from "../shared/heif.js";
-import { openStillRgba, readImageHeader } from "../core/still-image.mjs";
+import { enlargeRgba, openStillRgba, readImageHeader } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
 import { fastRoutes, openFast } from "../core/upscale-fast.mjs";
@@ -54,24 +54,10 @@ async function readImage(path, signal) {
   return { rgb: data, width: info.width, height: info.height };
 }
 
-// Enlarge 4× with output pixel 4x+1.5 centered on input pixel x, like the
-// model's tiles and the browser canvas. sharp's resize lands half an output
-// pixel down and right, which blurs the blend and offsets color from detail.
-// Copy the edge outward first so the border does not fade into the background.
 export async function enlargeBase({ rgb, width, height }) {
-  const pad = 2, scale = UPSCALE_SCALE, wide = width + 2 * pad, w = width * scale, h = height * scale;
-  const padded = await sharp(rgb, { raw: { width, height, channels: 4 } })
-    .extend({ top: pad, bottom: pad, left: pad, right: pad, extendWith: "copy" }).raw().toBuffer();
-  const big = await sharp(padded, { raw: { width: wide, height: height + 2 * pad, channels: 4 } })
-    .affine([[scale, 0], [0, scale]], { interpolator: "bicubic", odx: 1.5, ody: 1.5 }).raw().toBuffer();
-  // Each cropped row moves toward the start, leaving unread rows intact.
-  // Reuse the padded buffer to avoid a second 16 MiB image at 512 × 512.
-  const rowBytes = w * 4, stride = wide * scale * 4, inset = scale * pad;
-  for (let y = 0; y < h; y++) {
-    const start = (y + inset) * stride + inset * 4;
-    big.copyWithin(y * rowBytes, start, start + rowBytes);
-  }
-  return big.subarray(0, h * rowBytes);
+  const image = sharp(rgb, { raw: { width, height, channels: 4 } });
+  const { data } = await enlargeRgba(image, { width, height }, width * UPSCALE_SCALE, height * UPSCALE_SCALE);
+  return data;
 }
 
 // The model's own enlargement, by the fastest route this computer can be trusted with.

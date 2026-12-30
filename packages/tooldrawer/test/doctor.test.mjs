@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -165,6 +165,17 @@ describe("doctor checks", () => {
     assert.equal(report.checks.cache.writable, false);
   });
 
+  it("names the online repair command for a corrupt, unwritable cache offline", async () => {
+    const report = await runDoctor(options({
+      offline: true,
+      fs: { ...okFs(), writeFile: async () => { throw Object.assign(Error("denied"), { code: "EACCES" }); } },
+      inspectAsset: async key => key === "Kokoro-82M-v1.0-ONNX"
+        ? { status: "corrupt", reason: "hash_mismatch" }
+        : { status: "verified" },
+    }));
+    assert.match(formatDoctor(report), /speak: .*failed an integrity check\. Set TOOLDRAWER_CACHE_DIR to a writable folder\. When online, run `tooldrawer cache prepare speak`/);
+  });
+
   it("bands free disk and warns under 1 GB", async () => {
     assert.equal(diskBand(512 * 1024 ** 2), "under_1gb");
     assert.equal(diskBand(2 * GB), "1_5gb");
@@ -268,6 +279,16 @@ describe("doctor checks", () => {
     const missing = await runDoctor(options({ findAsset: async () => null, fetch: fakeFetch({ mirror: 503 }) }));
     assert.equal(missing.checks.network.status, "fail");
     assert.equal(missing.exitCode, EXIT_CODES.NETWORK);
+  });
+
+  it("loading the upscaler leaves the site's model list unchanged", async () => {
+    const site = JSON.parse(await readFile(new URL("../src/shared/model-files.json", import.meta.url), "utf8"));
+    const body = statusBody({ manifest_sha: manifestDigest(site),
+      models: Object.entries(modelRows(site)).map(([id, row]) => ({ id, ...row })) });
+    const report = await runDoctor(options({ fetch: fakeFetch({ body }) }));
+    assert.equal(report.checks.site.manifest_match, true);
+    assert.deepEqual(report.checks.site.mismatches, []);
+    assert.equal(report.tools.find(t => t.tool === "upscale").status, "ready");
   });
 
   it("a site pinning other models is a warning that names them", async () => {

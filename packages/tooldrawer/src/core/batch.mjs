@@ -12,13 +12,13 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, rename, rm, stat, unlink, utimes } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { planBatch } from "./batch-plan.mjs";
 import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, batchStorageHint, inputError, serializeError } from "./errors.mjs";
 import { assertOutputFolder, atomicWriteFile, ensureReadableFile, hashFile, localPath, publishNew, unsupportedLink } from "./io.mjs";
 import { BATCH_REASONS, batchItemReceipt } from "./receipt.mjs";
-import { isNoSpeech, noSpeechCount, shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
+import { isNoSpeech, noSpeechCount, noSpeechWarning, shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
 import { step as stage } from "./stage.mjs";
 
 export const MANIFEST_NAME = "tooldrawer-batch.json";
@@ -55,6 +55,7 @@ async function checkSource(path, before) {
     throw inputError("The input changed while it was being processed.",
       "Run the batch again once the file is complete.", { path, reason: "input_changed" });
   }
+  return current;
 }
 
 // ---------------------------------------------------------------- the lock
@@ -84,10 +85,11 @@ async function readLock(path) {
   return { text, owner, mtimeMs: info.mtimeMs, age: Date.now() - Number(info.mtimeMs) };
 }
 
-async function isAbandoned(path, lock) {
+async function isAbandoned(path, lock, signal) {
+  const delay = ms => sleep(ms, undefined, { signal });
   let current = lock;
   if (!current.owner) {
-    if (current.age < TRUNCATED_GRACE_MS) await delay(TRUNCATED_GRACE_MS - current.age + 25);
+    if (current.age < TRUNCATED_GRACE_MS) await delay(TRUNCATED_GRACE_MS - Math.max(0, current.age) + 25);
     const again = await readLock(path);
     if (!again) return false;
     if (!again.owner) return again.text === current.text && again.mtimeMs === current.mtimeMs;
@@ -110,10 +112,10 @@ async function isAbandoned(path, lock) {
 
 // Check the same ownership rules as a run. Never acquire, clear or refresh a
 // lock during preview, even if a previous process left one behind.
-async function checkPreviewLock(root) {
+async function checkPreviewLock(root, signal) {
   const path = join(root, LOCK_NAME);
   const lock = await readLock(path);
-  if (lock && !await isAbandoned(path, lock)) throw batchRunning(root);
+  if (lock && !await isAbandoned(path, lock, signal)) throw batchRunning(root);
 }
 
 async function createLockFile(path, payload, token) {
@@ -146,13 +148,14 @@ async function createLockFile(path, payload, token) {
   }
 }
 
-async function takeLock(outputDir) {
+async function takeLock(outputDir, signal) {
   const path = join(outputDir, LOCK_NAME), token = randomUUID();
   const payload = JSON.stringify({ token, pid: process.pid, host: hostname() });
   // Held before the file exists, so another call here never sees it as abandoned.
   locksHeld.add(token);
   try {
     for (let tries = 0; ; tries += 1) {
+      signal?.throwIfAborted();
       try {
         await createLockFile(path, payload, token);
         break;
@@ -161,7 +164,8 @@ async function takeLock(outputDir) {
       }
       const lock = await readLock(path);
       if (!lock) continue;
-      if (tries >= 5 || !await isAbandoned(path, lock)) throw batchRunning(outputDir);
+      if (tries >= 5 || !await isAbandoned(path, lock, signal)) throw batchRunning(outputDir);
+      signal?.throwIfAborted();
       // Move it aside first. If another batch replaced it meanwhile, put theirs back.
       const aside = `${path}.${token}`;
       try {
@@ -176,6 +180,7 @@ async function takeLock(outputDir) {
     }
   } catch (err) {
     locksHeld.delete(token);
+    signal?.throwIfAborted();
     throw err;
   }
 
@@ -409,7 +414,7 @@ function outputFacts(reply, step) {
 
 // Inspect the entire chain before deciding whether the first new step can run.
 // Execution does this under lock. A preview is only a snapshot.
-async function inspectItem({ inputPath, steps: planned, issue }, checkpoints, keyOf, signal, select) {
+async function inspectItem({ inputPath, steps: planned, issue }, checkpoints, keyOf, signal, select, queuedVersion) {
   // Look at every output first: no slow work for a result that cannot be saved.
   const found = [];
   for (const current of planned) {
@@ -457,7 +462,7 @@ async function inspectItem({ inputPath, steps: planned, issue }, checkpoints, ke
   // Check finished work for changed inputs before rejecting an empty replacement.
   await ensureReadableFile(inputPath, { allowEmpty: true });
   // Taken before the hash, so a file still being copied here is noticed.
-  const original = await versionOf(inputPath);
+  const original = queuedVersion ? await checkSource(inputPath, queuedVersion) : await versionOf(inputPath);
   let source = inputPath, before = original, input = await hashFile(source, signal);
   await checkSource(inputPath, original);
   for (const [i, file] of found.entries()) {
@@ -654,12 +659,13 @@ async function processBatch({
   }
   const root = resolve(localPath(outputDir));
   const manifestPath = join(root, MANIFEST_NAME);
-  if (dryRun) await checkPreviewLock(root);
+  if (dryRun) await checkPreviewLock(root, signal);
   const omitted = { files: 0, folders: 0 };
   // Use one snapshot for a preview. Execution only needs the old manifest
   // here for subtitle names, then it rechecks the checkpoints under the lock.
   const priorOutputs = dryRun || format === "srt" || format === "vtt" ? (await readManifest(manifestPath)).saved?.checkpoints : undefined;
-  const plan = await planBatch({ inputs, steps, outputDir: root, format, ...settings }, omitted, priorOutputs);
+  const queued = new Map();
+  const plan = await planBatch({ inputs, steps, outputDir: root, format, ...settings }, omitted, priorOutputs, queued);
   checkPlan(plan, root, new Set([manifestPath, join(root, LOCK_NAME)]));
   const keyOf = path => relative(root, path).split(sep).join("/");
   if (dryRun) return previewBatch(plan, priorOutputs, omitted, failFast, signal, keyOf);
@@ -668,11 +674,12 @@ async function processBatch({
   await assertOutputFolder(root);
   const lock = await saveProgress(async () => {
     await mkdir(root, { recursive: true });
-    return takeLock(root);
+    return takeLock(root, signal);
   });
   let workDir;
   try {
     const { saved, version } = await readManifest(manifestPath);
+    signal?.throwIfAborted();
     let manifestVersion = version;
     // Files left by a run that was killed. The manifest names the folder, so
     // nothing else is ever deleted.
@@ -686,10 +693,11 @@ async function processBatch({
       const succeeded = items.filter((item) => item.status === "succeeded").length;
       const failed = items.filter((item) => item.status === "failed").length;
       const pending = items.filter((item) => item.status === "pending").length;
-      const warned = items.map(item => item.outputs.map(o => o.warning).filter(Boolean));
-      const silent = warned.filter(list => list.some(isNoSpeech)).length;
+      const silent = items.filter(item => item.outputs.some(o => isNoSpeech(o.warning))).length;
+      const warned = tool => items.some(item => item.outputs.some(o => o.tool === tool && o.warning && !isNoSpeech(o.warning)));
       const warnings = [
-        warned.some(list => list.some(text => !isNoSpeech(text))) && "Check the manifest for voiceovers with skipped or spelled-out words.",
+        warned("speak") && "Check the manifest for voiceovers with skipped or spelled-out words.",
+        warned("transcribe") && "Check the manifest for transcripts that may be incomplete.",
         silent > 0 && noSpeechCount(silent),
       ].filter(Boolean);
       return {
@@ -728,12 +736,15 @@ async function processBatch({
         }
         const made = await statOrNull(staged);
         // Only a recording without speech may give an empty file.
-        if (!made?.isFile() || (!made.size && step.tool !== "transcribe")) {
+        const silentSpeakers = step.tool === "identify-speakers" && !made?.size &&
+          ["txt", "srt"].includes(step.format) && reply?.speakerCount === 0 && reply?.turnCount === 0;
+        if (!made?.isFile() || (!made.size && step.tool !== "transcribe" && !silentSpeakers)) {
           throw new ToolError(`${step.tool} finished without saving a result.`, {
             hint: "Run the batch again to retry this file.",
             details: { reason: "incomplete_output" },
           });
         }
+        const warning = silentSpeakers ? noSpeechWarning(true, step.format) : reply?.warning;
         const output = await hashFile(staged, signal);
         const key = keyOf(step.outputPath), earlier = checkpoints.get(key);
         const backup = replacing && `.tooldrawer-${randomUUID()}.bak`;
@@ -743,7 +754,7 @@ async function processBatch({
           facts: outputFacts(reply, step),
           ...(replacing && { replaces: replacing, backup }),
           ...(Array.isArray(earlier?.previousOutputs) && { previousOutputs: earlier.previousOutputs }),
-          ...(reply?.warning && { warning: shortSpeechWarning(reply.warning) }),
+          ...(warning && { warning: shortSpeechWarning(warning) }),
         });
         await saveOrStop("running");
         try {
@@ -788,7 +799,7 @@ async function processBatch({
       const started = performance.now();
       item.startedAt = new Date().toISOString();
       try {
-        const state = await inspectItem(plan[index], checkpoints, keyOf, signal, step => { current = step; });
+        const state = await inspectItem(plan[index], checkpoints, keyOf, signal, step => { current = step; }, queued.get(inputPath));
         const { found, resumeAt } = state;
         let { source, before, input } = state;
         item.outputs = planned.slice(0, resumeAt).flatMap((step, i) => found[i] ?
@@ -851,6 +862,7 @@ async function processBatch({
       if (!item.skipped) await saveOrStop("running");
     }
 
+    signal?.throwIfAborted();
     await save("running");
     workDir = join(root, workName);
     await saveProgress(() => mkdir(workDir, { mode: 0o700 }));

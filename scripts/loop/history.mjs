@@ -13,7 +13,7 @@
 // Every function takes its git runner and directories as options so tests need no real repo.
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import os from "node:os";
 import { guardArgs, isMain } from "../args.mjs";
 import { SCORES_DIR, validateScore } from "./contracts.mjs";
@@ -53,7 +53,15 @@ function commitFiles(dir, commit) {
   }).map(f => join(dir, f));
 }
 
-const readFile = file => readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => validateScore(JSON.parse(line)));
+// Lookup may use a short SHA, but both writers always name a file after the exact commit in each record.
+function readFile(file) {
+  const commit = basename(file, ".jsonl");
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => {
+    const record = validateScore(JSON.parse(line));
+    if (record.commit !== commit) throw Error("Score commit does not match file " + commit + ".jsonl");
+    return record;
+  });
+}
 
 // Every score for a commit from dist/scores and the durable store, deduplicated. Invalid lines throw.
 export function loadScores(commit, { dist = SCORES_DIR, store = storeDir() } = {}) {
@@ -121,10 +129,13 @@ export function saveMerged(commit, { trees = treesOf, dist = SCORES_DIR, store =
   const clean = loadScores(commit, { dist, store }).filter(r => !r.dirty);
   if (clean.length) return { commit, ok: true, source: "measured", records: clean.length, added: own.added, from: [] };
   const tree = trees([commit]).get(commit);
+  if (!tree) return { commit, ok: false, source: null, records: 0, added: 0, from: [] };
   const names = [...new Set([...storedNames(dist), ...storedNames(store)])].filter(c => !c.startsWith(commit) && !commit.startsWith(c));
-  const map = tree ? trees(names) : new Map();
+  const map = trees(names);
   const from = names.filter(c => map.get(c) === tree);
-  const records = from.flatMap(c => loadScores(c, { dist, store })).filter(r => !r.dirty).map(r => ({ ...r, commit }));
+  // loadScores also finds longer names with the same prefix. Only use donors whose own tree matched.
+  const records = from.flatMap(c => loadScores(c, { dist, store }).filter(r => r.commit === c && !r.dirty))
+    .map(r => ({ ...r, commit }));
   if (!records.length) return { commit, ok: false, source: null, records: 0, added: 0, from };
   const saved = saveScores(records, { store });
   return { commit, ok: true, source: "same-tree", records: records.length, added: saved.added, from };

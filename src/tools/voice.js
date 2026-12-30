@@ -1328,6 +1328,21 @@ export function createVoiceTool({
     setProgress(isSynth ? pct * 0.45 : pct, label);
   }
 
+  // Preview, website only: with ?td_device_check=1, ask what this device can do before
+  // the first download of each voice model (docs/device-check-spec.md). Play stays in
+  // reach, because the samples are recordings and need no model.
+  let gate;
+  const lookAtDevice = typeof __SITE_BUILD__ === "undefined" ? undefined : () => {
+    const key = voiceMeta.dataset.engine;
+    if (gate?.key === key || !/td_device_check=1/.test(location.search)) return gate?.done;
+    gate?.done.then(old => old.close?.());
+    gate = { key, done: import("../ui/components/device-offer.js").then(m => m.deviceGate({
+      key, at: $(".deck"), next: playBtn, control: id => control(id, { tool: "voice" }),
+      smaller: needs => selectVoice(QUICK_VOICES.find(v => v.quick === needs.key)),
+    })).catch(() => ({})) };
+    return gate.done;
+  };
+
   // A single script-free request serves both opening the panel and Play.
   function prepare(report, background = false) {
     if (preparation) {
@@ -1767,6 +1782,13 @@ export function createVoiceTool({
         }
         let before = compute;
         if (!native && !clips && !match && !early && (preparation || !engine.ready)) {
+          const device = await lookAtDevice?.();
+          if (job !== revision) return null;
+          if (device?.holds) {
+            cancelSynthesis();
+            device.focus();
+            return null;
+          }
           const t = performance.now();
           await prepare(report);
           stats.load_ms ??= Math.round(performance.now() - t);
@@ -2319,6 +2341,7 @@ export function createVoiceTool({
       pickerSummary.firstElementChild.replaceWith(mark);
     }
     if (typeof __SITE_BUILD__ !== "undefined") voiceMeta.dataset.engine = engineKey(v);
+    if (switchModel) lookAtDevice?.();
     voiceMeta.textContent = v.name;
     voiceTone.textContent = `${v.tone}, ${v.reg}`;
   }
@@ -2340,6 +2363,14 @@ export function createVoiceTool({
   // ---------- Quick-try samples ----------
   const undoSample = $("#v-undoSample");
   let sampleDraft = null, hasTypedText = false;
+  let restoredSelection = null;
+
+  function saveDraft() {
+    return {
+      text: curText, voice: curVoice,
+      selection: restoredSelection ?? [editor.selectionStart, editor.selectionEnd, editor.selectionDirection],
+    };
+  }
 
   function clearSampleDraft() {
     sampleDraft = null;
@@ -2354,6 +2385,7 @@ export function createVoiceTool({
     if (isEditing) exitEdit();
     setVoiceUI(sampleDraft.voice);
     curText = editor.value = sampleDraft.text;
+    restoredSelection = sampleDraft.selection;
     hasTypedText = true;
     clearSampleDraft();
     invalidateTake();
@@ -2365,15 +2397,16 @@ export function createVoiceTool({
     locallyEdited = true;
     unlink();
     if (isEditing) exitEdit();
-    const text = curText, voice = curVoice;
+    const text = curText;
     if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
-      sampleDraft = { text, voice };
+      sampleDraft = saveDraft();
       setAttr(undoSample, "aria-label", "Undo sample");
       undoSample.hidden = false;
     }
     const v = voices.find((x) => x.id === sample.voice);
     if (v && v !== curVoice) setVoiceUI(v);
     hasTypedText = false;
+    restoredSelection = null;
     curText = sample.text;
     editor.value = sample.text;
     invalidateTake(true, true);
@@ -2626,11 +2659,14 @@ export function createVoiceTool({
     editor.hidden = false;
     autosize();
     editor.focus();
-    if (editor.value === DEFAULT_TEXT) editor.select();
+    // An explicit sentence jump takes precedence over the restored draft position.
+    if (restoredSelection && (index == null || index < 0)) editor.setSelectionRange(...restoredSelection);
+    else if (editor.value === DEFAULT_TEXT) editor.select();
     else {
       editor.setSelectionRange(editor.value.length, editor.value.length);
       wordHelp?.land(editor, curSegs, index, chat);
     }
+    restoredSelection = null;
     editBtn.textContent = "Done";
     appEl.classList.add("editing");
   }
@@ -2860,6 +2896,7 @@ export function createVoiceTool({
     preloadModel: typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
       const selection = choice ??= prepareChoice();
       await selection;
+      if ((await lookAtDevice?.())?.holds) return;
       if (signal.aborted || choice !== selection || container.hidden || !alternate.hidden ||
           engine.ready || preparation || (isSynth && !scriptId())) return;
       if (savedOnly) {
@@ -2899,6 +2936,7 @@ export function createVoiceTool({
       }
       const selection = choice ??= prepareChoice();
       showVoiceStatus();
+      lookAtDevice?.();
       if (isStandalone() || isConnected?.()) prepareOnOpen();
       // A chat names its tool after the handshake. Until then, start only a
       // model this browser has already stored. Another tool cancels it.
@@ -2994,10 +3032,11 @@ export function createVoiceTool({
         if (narratorChosen) args = { text: args.text };
       }
       const draft = host && hasTypedText && curText.trim() && args?.text?.trim() && curText !== args.text.trim()
-        ? { text: curText, voice: curVoice } : null;
+        ? saveDraft() : null;
       let changed = false;
       if (typeof args?.text === "string" && args.text.trim()) {
         hasTypedText = false;
+        restoredSelection = null;
         curText = args.text.trim();
         chatDraft = host ? curText : undefined;
         editor.value = curText;

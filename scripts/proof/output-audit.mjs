@@ -11,10 +11,11 @@ import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { isMain, readArgs, refuse } from "../args.mjs";
 import { pairsOf, VARIANTS } from "../parity/cases.mjs";
+import { finishedBackend } from "../parity/backend.mjs";
 import { compareCase, limitFor, TOLERANCES, transcriptWords } from "../parity/compare.mjs";
 import { surfaceMatrix, surfacesOf } from "../parity/inventory.mjs";
 import { findMomentsProblems, identifySpeakersProblems, readWav, removeMusicProblems, sha256 } from "../parity/media.mjs";
-import reference from "../parity/upscale-reference.json" with { type: "json" };
+import { referenceFor } from "../parity/photos.mjs";
 
 const object = x => x !== null && typeof x === "object" && !Array.isArray(x);
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -65,6 +66,7 @@ function fieldsFor(c, pair) {
   const web = pair.split(":").includes("web");
   const fields = ["hash_equal"];
   if (c.output === "wav") fields.push("rate_equal", "duration_diff_ms", "pcm_mae");
+  if (c.variant === "stereo") fields.push("stereo_ok");
   if (c.output === "text") fields.push("text_equal", "wer", "cer");
   if (c.output === "video") fields.push("tracks_equal", "duration_diff_ms", "frames_diff", "pixel_mae", "pcm_mae");
   if (c.heard) fields.push("heard_wer");
@@ -99,7 +101,7 @@ function checkPhotos(c, photos, issues) {
   const fingerprint = o => positive(o?.width) && positive(o.height) && typeof o.sha256 === "string" && /^[a-f0-9]{64}$/.test(o.sha256);
   for (const s of c.surfaces) {
     const o = outputs?.[s];
-    const target = s === "web" ? reference.web : ["cli", "local-mcp"].includes(s) ? reference.package : reference.panel;
+    const target = referenceFor(s, o?.backend);
     if (!fingerprint(o) || (c.tool === "upscale" && (o.sizeMatch !== true || o.pixelMatch !== true ||
       o.width !== target.width || o.height !== target.height || o.sha256 !== target.sha256))) issues.push(c.id + " invalid photo " + s);
   }
@@ -193,6 +195,7 @@ function expectedFiles(c) {
   for (const s of c.surfaces) {
     saves.add(s + ext);
     if (c.encoder) sidecars.add(s + ".encoder.json");
+    if (c.tool === "upscale" && ["cli", "local-mcp"].includes(s)) sidecars.add(s + ".backend.json");
     if (["web", "panel", "directory"].includes(s)) sidecars.add(s + ".meta.json");
   }
   if (c.photo && c.surfaces.includes("web")) {
@@ -236,6 +239,11 @@ async function inspectDirectory(c, dir, run, normal = false) {
         seen.set(key, c);
       } else {
         const meta = await readJson(file);
+        // A list of model sessions. A route that failed before the last one is normal.
+        if (name.endsWith(".backend.json")) {
+          if (!finishedBackend(meta)) throw Error();
+          continue;
+        }
         if (!object(meta) || failedState(meta)) throw Error();
         if (name.endsWith(".meta.json") && name !== "web-default.meta.json" &&
             (meta.ext !== ext || !Number.isFinite(meta.ms) || meta.ms < 0)) throw Error();

@@ -373,7 +373,7 @@ test("@cutout when the second model cannot load, the cutout keeps the first mode
   await main.locator('input[type="file"]').setInputFiles(await darkEyedDog(page));
   await expect(save).toBeEnabled({ timeout: 300_000 });
   expect(requests.length, "it tried").toBeGreaterThan(0);
-  await expect(main.getByText(/could not|try again/i)).toHaveCount(0);
+  await expect(main.getByText(/could not|couldn’t|try again/i)).toHaveCount(0);
   const a = await eyes(page, await download(page, save, /-cutout\.png$/));
   // OR-MBG's own result: both eyes cut out, the backdrop clear.
   expect(a.left).toBeLessThan(128);

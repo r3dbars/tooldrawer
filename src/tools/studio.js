@@ -77,6 +77,7 @@ export const needs = {
   "add-captions": {
     open: async (ctx, files) => (await import("./edit-video/captions.js")).runCaptions(ctx, files),
     supported: canEditVideo, verb: "edit", again: "Transcribe again", leftovers: editedVideos,
+    beside: f => /\.json$/i.test(f.name) || f.type === "application/json",
   },
   "reframe-video": {
     open: async (ctx, files) => (await import("./reframe-video.js")).runReframe(ctx, files),
@@ -89,7 +90,7 @@ export const needs = {
   },
   "identify-speakers": {
     open: async (ctx, files) => (await import("./identify-speakers.js")).runIdentifySpeakers(ctx, files),
-    beside: /\.(json|srt|vtt)$/i, again: "Identify again",
+    beside: f => /\.(json|srt|vtt)$/i.test(f.name), again: "Identify again",
   },
   "remove-music": {
     open: async (ctx, files) => (await import("./remove-music.js")).runRemoveMusic(ctx, files),
@@ -195,11 +196,13 @@ export function mountDrawer(tool, options) {
     progress = el("progress"),
     cancel = button("Cancel", () => {
       ctl("studio.cancel");
+      const before = document.activeElement;
       const step = job && job !== replacingJob && face.hidden;
       stop();
       if (step) interrupt();
       // Cancel hides itself. Keep keyboard focus on the next step.
       (retry.hidden ? (face.hidden ? resultFocus() || clear : hero) : retry).focus({preventScroll:true});
+      revealFocus(before);
     }),
     retry = button(again, null),
     clear = button("Start over", clean ? () => {
@@ -310,7 +313,19 @@ export function mountDrawer(tool, options) {
   function unavailable(message = "No file picker? Open ") {
     warn(message, options.browserLink(), " in your browser.");
   }
-  function canOpen() {
+  // Preview, website only: with ?td_device_check=1, a tool listed in model-needs.js asks
+  // what this device can do before its first download (docs/device-check-spec.md). A file
+  // that arrives meanwhile waits. If the check cannot load, the tool opens as usual.
+  let gate;
+  const lookAtDevice = typeof __SITE_BUILD__ === "undefined" ? undefined : () => {
+    if (gate || !/td_device_check=1/.test(location.search)) return;
+    const wait = import("../ui/components/device-offer.js")
+      .then(m => m.deviceGate({ key: tool.id, hold: [hero, sample], control: ctl })).catch(() => ({}))
+      .then(done => { gate = done; });
+    gate = { wait };
+  };
+  function canOpen(isSample) {
+    if (gate?.refuse?.(isSample)) return false;
     // Checked before the picker opens, so nobody chooses a video for nothing.
     if (videoTool?.() === false) {
       recordBlock(tool.id, "runtime-blocked");
@@ -624,7 +639,8 @@ export function mountDrawer(tool, options) {
   const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
   // via: how the files arrived when the caller knows (drop, paste, other).
   const openFiles = (files, { sample, again, via, confirmed, refreshSample } = {}) => {
-    if (!canOpen()) return;
+    if (gate?.wait) return void gate.wait.then(() => openFiles(files, { sample, via }));
+    if (!canOpen(sample)) return;
     if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) {
@@ -680,7 +696,7 @@ export function mountDrawer(tool, options) {
       openFiles(files, { sample, again: true, via });
     };
     inputGiven(tool.id, sample ? "sample" : via || "file", { keep: again });
-    const worked = beside && files.length > 1 ? [...files].filter(f => !beside.test(f.name)) : files;
+    const worked = beside && files.length > 1 ? [...files].filter(f => !beside(f)) : files;
     fileName.textContent = sample ? "Sample" : worked.length === 1 ? worked[0].name : files.length + " files";
     run(async (ctx) => {
       if (sample) {
@@ -728,14 +744,21 @@ export function mountDrawer(tool, options) {
   };
   sample.className = "example";
   face.append(sample);
+  function focusPicker() {
+    if (typeof __SITE_BUILD__ === "undefined" || container.hidden || job) return;
+    if (!face.hidden) focusIfLost(hero, pick);
+    else if (!retry.hidden && retry.onclick === choose) focusIfLost(retry, pick);
+  }
   pick.oncancel = () => {
     metric("action_taken", "picker_cancel", {tool:tool.id});
     clearTimeout(pickerTimer);
     if (notice.querySelector("a")) warn();
+    focusPicker();
   };
   pick.onchange = () => {
     clearTimeout(pickerTimer);
-    if (!container.hidden && pick.files?.length) acceptFiles([...pick.files]);
+    if (!pick.files?.length) focusPicker();
+    else if (!container.hidden) acceptFiles([...pick.files]);
     pick.value = "";
   };
   const hasFiles = (e) =>
@@ -778,6 +801,7 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      lookAtDevice?.();
       if (!blocked) warmCheck(tool.id);
       // These report the whole job, so the download can be the first part of its bar.
       if (typeof __SITE_BUILD__ !== "undefined" && /^(cut|edit|add)/.test(tool.id)) import("./one-bar.js").then(m => { oneBar = m.oneBar; }, () => {});

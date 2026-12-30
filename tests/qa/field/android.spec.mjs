@@ -39,8 +39,12 @@ test("@mobile @voice @keyboard Pixel 7 rotates while editing Voice and searching
   await expect(page.locator('.dr-item[data-tool="voice"]')).toBeFocused();
   await search.tap();
   await page.keyboard.type("transcribe");
-  const drawer = ["#drawerSearch", ".dr-x", '.dr-item[data-tool="transcribe"]'];
+  const drawer = ["#drawerSearch", "#drawerClear", ".dr-x", '.dr-item[data-tool="transcribe"]'];
   await checkLayout("landscape-search", drawer);
+  for (const key of await page.locator("#drawerClear, #drawerCats button.dr-cat").all()) {
+    const box = await key.boundingBox();
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.5);
+  }
   // Approximate a keyboard reducing the usable height. Chrome emulation has no Android IME.
   await page.setViewportSize({ ...landscape, height: landscape.height - 180 });
   await checkLayout("short-landscape-search", drawer);
@@ -50,6 +54,9 @@ test("@mobile @voice @keyboard Pixel 7 rotates while editing Voice and searching
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("transcribe");
   await checkLayout("portrait-search", drawer);
+  await page.locator("#drawerClear").tap();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
   await search.press("Escape");
   await expect(search).toBeHidden();
   await expect(page.locator("#v-reader")).toHaveText(draft);

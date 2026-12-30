@@ -2,7 +2,7 @@
 // needed to check it. What the file says stays in the file. A longer input never
 // makes a longer receipt.
 
-import { isNoSpeech, shortSpeechWarning } from "./speech-warning.mjs";
+import { INCOMPLETE_TRANSCRIPT, isNoSpeech, shortSpeechWarning } from "./speech-warning.mjs";
 
 const SAVED = { inputPath: "string", bytes: "number", sha256: "string" };
 
@@ -107,6 +107,7 @@ function pickTyped(source, schema) {
   if (!source || typeof source !== "object" || Array.isArray(source)) return undefined;
   const picked = {};
   for (const [key, type] of Object.entries(schema)) {
+    if (key === "reason" && !BATCH_REASONS.includes(source[key])) continue;
     if (typeof source[key] === type) picked[key] = source[key];
   }
   return Object.keys(picked).length ? picked : undefined;
@@ -213,7 +214,9 @@ export function receiptFor(cliName, rawResult) {
       }
     }
   }
-  if (cliName === "transcribe" && isNoSpeech(rawResult.warning)) receipt.warning = shortSpeechWarning(rawResult.warning);
+  if (cliName === "transcribe" && (isNoSpeech(rawResult.warning) || rawResult.warning === INCOMPLETE_TRANSCRIPT)) {
+    receipt.warning = shortSpeechWarning(rawResult.warning);
+  }
   if (cliName === "speak" && rawResult.warning) receipt.warning = shortSpeechWarning(rawResult.warning);
   return receipt;
 }

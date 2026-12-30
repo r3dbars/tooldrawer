@@ -66,7 +66,7 @@ export function batchStorageHint(code) {
 // Some files of a batch are left. The CLI and MCP replies carry it beside the counts.
 // Partial success (at least one file done) exits 5. Nothing done exits 1.
 export const batchError = ({ total, failed, succeeded = 0, manifestPath, firstFailure }) => {
-  const noneDone = failed > 0 && succeeded === 0;
+  const noneDone = succeeded === 0;
   const correction = batchStorageHint(firstFailure?.code) ?? "Fix the failed inputs or output conflicts, then run the same batch again.";
   return new ToolError(failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.", {
     code: noneDone ? "batch_failed" : "batch_incomplete",

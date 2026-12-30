@@ -221,12 +221,12 @@ test("extractTurns bridges short gaps, filters short blips, detects overlaps, ca
   // Slot 0 minor 0.6s turn at 13.5..14.1 (kept unless maxSpeakers=2).
   for (let t = 1350; t < 1410; t++) probs[t * NUM_SPEAKERS + 0] = 0.88;
 
-  const full = extractTurns(probs, { durationSec: 15, minOnSec: 0.25, minOffSec: 0.25, speakerNames: ["Alice", "Bob"] });
+  const full = extractTurns(probs, { durationSec: 15, minOnSec: 0.25, minOffSec: 0.25, speakerNames: [" Lee  Ray ", "Bob"] });
   assert.equal(full.speakerCount, 3);
   assert.deepEqual(
     full.speakers.map((s) => [s.id, s.label]),
     [
-      ["speaker_1", "Alice"],
+      ["speaker_1", "Lee Ray"],
       ["speaker_2", "Bob"],
       ["speaker_3", "Speaker 3"],
     ],

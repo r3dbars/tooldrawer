@@ -26,6 +26,13 @@ function inStep({ frames, lengths, soundAt, frameAt }, kept, { fps = FPS } = {})
 }
 test.beforeEach(resetFake);
 
+test("fractional sample boundaries preserve the next cut's audio position", async () => {
+  const kept = [[0, 0.1], [1, 1.10003125], [2, 2.1], [3, 3.1]];
+  const out = await save(await video(), kept);
+  const fourth = 4800 + 4802 + 4800;
+  assert.equal(out.soundAt((fourth + 960) / RATE), 3 * RATE + 960);
+});
+
 test("a saved video holds exactly the kept moments, with sound and picture in step", async () => {
   const kept = [[0, 1.234], [1.301, 2.718], [2.9, 3.1], [6.02, 8]], seen = [];
   const out = await save(await video(), kept, { onProgress: f => seen.push(f) });
@@ -37,6 +44,16 @@ test("a saved video holds exactly the kept moments, with sound and picture in st
   assert.equal(seen.at(-1), 1);
   await settle();
   assert.equal(fake.open, 0, "every decoded frame was released");
+});
+
+test("a half-sample cut keeps the final source sample", async () => {
+  const { soundAt } = await save(await video(), [[0, 9600.5 / RATE], [7.5, 8]]);
+  assert.equal(soundAt(33600 / RATE), 8 * RATE - 1);
+});
+
+test("a half-sample join starts the next stretch on the same clock", async () => {
+  const { soundAt } = await save(await video({ seconds: 2 }), [[0, 0.12], [0.57, 0.95390625], [1, 1.5]]);
+  assert.equal(soundAt((24188 + 480) / RATE), RATE + 480);
 });
 
 test("a hundred cuts do not add up to drift", async () => {

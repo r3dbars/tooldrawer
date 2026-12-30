@@ -375,7 +375,7 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, start
   });
 }
 
-export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, startSec, endSec, engine }) {
+export function indexCachePath({ modelSha256, filePath, videoSha256, fps, startSec, endSec, engine }) {
   const key = createHash("sha256")
     .update(
       JSON.stringify({
@@ -388,8 +388,7 @@ export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, star
         nativeClock: engine === "browser" ? undefined : 2,
         model: modelSha256,
         file: filePath,
-        size,
-        mtimeMs: Math.round(mtimeMs),
+        videoSha256,
         fps: Math.round(fps * 1000) / 1000,
         startSec: Math.round(startSec * 1000) / 1000,
         endSec: endSec === null ? null : Math.round(endSec * 1000) / 1000,
@@ -492,7 +491,7 @@ export async function exportFrameTimes(inputPath, times, signal) {
       "-frames:v", "1", "-fps_mode", "passthrough", "-f", "null", "-",
     ], { signal, maxBuffer: 4 * 1024 * 1024 }).catch(err => {
       signal?.throwIfAborted();
-      if (err.code === "ENOENT") throw ffmpegMissingError();
+      if (err.code === "ENOENT" || err.code === "EACCES") throw ffmpegMissingError();
       throw unreadableVideo();
     });
     const frames = Array.from(stdout.matchAll(/^frame:\d+\s+pts:\s*(\d+)/gm), m => Number(m[1]));

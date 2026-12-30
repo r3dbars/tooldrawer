@@ -50,6 +50,15 @@ test("reports are optional, isolated, content-free and best effort", async t => 
   await measure("speak","0.4.1","openclaw-bundle-mcp",false,run);
   assert.equal(events.at(-1).agent, "openclaw");
   assert.doesNotMatch(JSON.stringify(events), /openclaw-bundle-mcp/);
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  for (const elapsed of [0, 86399999, 86400000, 86400001]) {
+    await measure("speak", "0.4.1", null, false, () =>
+      download(async () => { now += elapsed; return { bytes: Buffer.alloc(1) }; }, []));
+    const { ms, download_ms } = events.at(-1);
+    const expected = Math.min(86400000, elapsed);
+    assert.deepEqual([ms, download_ms], [expected, expected]);
+  }
   for (const e of events) {
     assert.ok(BANDS.includes(e.return_band), e.return_band);
     // Every string is a fixed label or the package version. No free text.
@@ -662,7 +671,7 @@ test("CLI offline and Do Not Track override opt-in before any report or day file
     delete process.env.DO_NOT_TRACK;
     await run(["--offline", ...args]);
     await run([...args, "--offline"]);
-    for (const dnt of ["1", "TrUe"]) {
+    for (const dnt of ["1", "TrUe", " 1 ", "\tTrUe\r\n"]) {
       process.env.DO_NOT_TRACK = dnt;
       await run(args);
     }

@@ -9,6 +9,7 @@ import { begin, fileRejected, firstValue, inputGiven, metric, outcome, rememberR
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
+import { hasSound } from "./speech-cuts.js";
 import { mixInSteps } from "./mono.js";
 import { CHECKING, NO_AUDIO_TRACK, UNCHECKED } from "./check-text.js";
 import { assetBase } from "./asset-base.js";
@@ -170,6 +171,7 @@ export function createTranscribeTool({
           </div>
         </div>
         ${reviewPlayer("tx")}
+        <div class="note" id="tx-gap" hidden></div>
         <div class="tx-read">
           <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
           <div class="tx-out" id="tx-output" tabindex="0"></div>
@@ -749,7 +751,7 @@ export function createTranscribeTool({
       if (!source) {
         try {
           sampleCache = await caches.open(sampleBucket);
-          source = await sampleCache.match(sampleUrl);
+          if (!keptInput?.refreshSample) source = await sampleCache.match(sampleUrl);
           if (source) cacheToRepair = sampleCache;
         } catch (err) {
           // Storage is optional.
@@ -757,7 +759,7 @@ export function createTranscribeTool({
         }
         if (job !== current) return;
         if (!source) {
-          const res = await fetch(sampleUrl, { signal: current.signal });
+          const res = await fetch(sampleUrl, { signal: current.signal, cache: keptInput?.refreshSample ? "reload" : "default" });
           if (!res.ok) throw Object.assign(new Error("Sample unavailable"), { status: res.status });
           source = res;
           if (sampleCache && res.status === 200) sampleCopy = res.clone();
@@ -770,7 +772,7 @@ export function createTranscribeTool({
         throw Object.assign(new Error("File too large to read"), { code: "too_large" });
       }
       const segments = [], texts = [], queue = [];
-      let begun = 0;
+      let begun = 0, gap = -1;
       let cuts = [0], head = 0, totalChunks = Infinity, durationSec, round = 0, before = 0, decoded = false;
       let heardAudio = false;
       let shown = 0;
@@ -798,7 +800,10 @@ export function createTranscribeTool({
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
           const text = texts[shown];
-          if (!text) continue;
+          if (!text) {
+            if (gap < 0 && hasSound(pcm, cuts[shown], cuts[shown + 1])) gap = shown;
+            continue;
+          }
           const last = segments.length - 1;
           // Someone who talks without pausing is cut mid-sentence. Finish the
           // sentence in the same paragraph, unless that runs past a minute.
@@ -997,6 +1002,7 @@ export function createTranscribeTool({
       if (cuts.some((cut, i) => cut !== all[i]) || !await sameSamples(pcm, whole, cuts.at(-1), breathe)) {
         round++;
         shown = processed = before = queue.length = texts.length = segments.length = 0;
+        gap = -1;
         stats.chunks = stats.empty = 0;
         cuts = [0];
       }
@@ -1037,6 +1043,11 @@ export function createTranscribeTool({
       if (site) $(".tx-deck-acts").hidden = !words;
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
+      const warning = words && gap >= 0
+        ? `Transcript may be incomplete. Check the recording from ${fmtPad(cuts[gap] / TARGET_SR)} to ${fmtPad(cuts[gap + 1] / TARGET_SR)}.`
+        : "";
+      $("#tx-gap").textContent = warning;
+      $("#tx-gap").hidden = !warning;
       if (words) firstWords();
       if (review) {
         review.hidden = !words;
@@ -1047,7 +1058,7 @@ export function createTranscribeTool({
       // Avoid shifting the action buttons under a finger after the result appears.
       setProgress(null);
       progLabel.textContent = "Done";
-      announce(words ? "Transcript ready" : outputEl.textContent);
+      announce(warning || (words ? "Transcript ready" : outputEl.textContent));
       stats.words = words;
       stats.silent = !heardAudio || undefined;
       finish(words ? "ready" : "empty",stats);
@@ -1060,6 +1071,7 @@ export function createTranscribeTool({
       // The check itself loaded, so the file could not be read. It may have moved.
       else if (failure === UNCHECKED) failure = unread;
       // Retry should fetch a new copy only when the saved audio itself failed.
+      if (failure && fromSample) again.refreshSample = true;
       if (failure && cacheToRepair) cacheToRepair.delete(sampleInfo.url).catch(error =>
         reportError("storage", error, { tool: toolId, err_site: "sample_cache" }));
       // Report the original error before it becomes a message. Model and
@@ -1410,10 +1422,14 @@ export function createTranscribeTool({
     const ext = file.name.match(/\.(\w{2,4})$/)?.[1]?.toLowerCase() || (captureInput.accept === "video/*" ? "mov" : "m4a");
     useTake({ blob: file, name: `recording.${ext}`, kind: "mic", unheard: true });
   };
+  function focusPicker() {
+    if (site && !container.hidden && !hasTranscript && !pickBtn.disabled) focusIfLost(pickBtn, fileInput);
+  }
   fileInput.oncancel = () => {
     clearPickerWatch();
     control("pick_cancel");
     if (errEl.querySelector("a")) showError("");
+    focusPicker();
   };
   pickBtn.addEventListener("click", chooseAudio);
 
@@ -1421,7 +1437,8 @@ export function createTranscribeTool({
     clearPickerWatch();
     const file = fileInput.files?.[0];
     fileInput.value = "";
-    if (file && !container.hidden) handleFile(file);
+    if (!file) focusPicker();
+    else if (!container.hidden) handleFile(file);
   };
 
   dropEl.addEventListener("dragover", (e) => {
@@ -1454,9 +1471,15 @@ export function createTranscribeTool({
     const revision = exportRevision;
     const start = document.activeElement, foreground = document.hasFocus();
     const focused = start === button;
+    // Selecting other words can leave focus unchanged while Copy waits for permission.
+    const selection = button === copyBtn && window.getSelection?.();
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection || {};
+    const sameSelection = () => !selection || selection.isCollapsed ||
+      selection.anchorNode === anchorNode && selection.anchorOffset === anchorOffset &&
+      selection.focusNode === focusNode && selection.focusOffset === focusOffset;
     // Some frames never report focus. Hold back only if it moved after the press.
     const canSelect = () => (!foreground || document.hasFocus()) &&
-      [document.body, button, start].includes(document.activeElement);
+      [document.body, button, start].includes(document.activeElement) && sameSelection();
     button.disabled = true;
     button.classList.remove("done");
     try {
@@ -1485,7 +1508,7 @@ export function createTranscribeTool({
     } finally {
       if (revision === exportRevision) {
         button.disabled = false;
-        if (focused) focusIfLost(button);
+        if (focused && sameSelection()) focusIfLost(button);
       }
     }
   }

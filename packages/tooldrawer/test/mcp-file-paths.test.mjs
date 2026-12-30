@@ -58,6 +58,16 @@ for (const mode of ["direct", "two-stage"]) {
       await image("tile.png ", 48);
       const literal = await cutout(join(dir, "tile.png "), "last.png");
       assert.equal((await sharp(literal.structuredContent.path).metadata()).width, 48);
+      // Keep .. literal so the filesystem checks a folder beneath a regular file.
+      const refused = await cutout("tile.png/canary-folder/../missing.png", "result.png");
+      assert.equal(refused.isError, true);
+      const { error } = refused.structuredContent;
+      assert.equal(error.code, "invalid_input");
+      assert.equal(error.exitCode, 2);
+      assert.match(error.hint, /direct path/);
+      assert.ok(refused.content[0].text.includes(error.hint));
+      assert.doesNotMatch(JSON.stringify(refused), /canary-folder|tile\.png|missing\.png/);
+      assert.equal(await readFile(join(dir, "result.png"), "utf8"), "keep me");
     }
     // JSON can contain a lone surrogate. Passing it to a filesystem API
     // would select the sibling with a literal replacement character.

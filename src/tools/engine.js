@@ -1,4 +1,4 @@
-import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
+import { reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
 import { hostChoice } from "./host-choice.js";
 import { limitedDevice } from "./device.js";
@@ -24,7 +24,7 @@ const noop = () => {};
 
 // ---- Telemetry. Best effort: never throws, never waits. ----
 // Fixed codes for which "check your connection" is the truthful advice.
-const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "connection_reset", "dns_failed",
+const CONNECTION = new Set(["fetch_failed", "timeout", "stalled", "connection_reset", "dns_failed",
   "tls_failed", "http_408", "http_429"]);
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
@@ -111,7 +111,12 @@ function speedHistory() {
   try {
     const raw = localStorage.getItem(historyKey);
     if (!raw) return null;
-    if (raw !== histRaw) { histVal = JSON.parse(raw); histRaw = raw; }
+    if (raw !== histRaw) {
+      // Keep only times that make sense. A damaged value would break every later choice.
+      histVal = Object.fromEntries(Object.entries(JSON.parse(raw) ?? {})
+        .filter(([key, ms]) => /^(small|fast|retryAfter)$/.test(key) && Number.isSafeInteger(ms) && ms > 0));
+      histRaw = raw;
+    }
     return histVal;
   } catch { return null; }
 }
@@ -233,7 +238,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     if (!relay) {
       const t = modelTimer(model_id, { backend, attempt, ...labels });
       return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
-        fallback: extra => metric("model_load", "fallback", withTool({ model_id, backend, load: t.load, ...labels, ...extra })),
+        fallback: extra => t.mark("fallback", withTool(extra)),
         fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
     }
     // The outer page cannot see this frame's adapter: send its vendor bucket along.
@@ -590,6 +595,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     speculative = false;
     warming = listener = lastTransfer = loadedEvent = preloadError = null;
     if (pending) pending(aborted());
+    else if (load) {
+      // The failed worker has finished but its replacement has not started.
+      const interrupted = load;
+      load = null;
+      safe(() => interrupted.mark("cancelled"));
+    }
   };
   return {
     canAccelerate,
@@ -739,6 +750,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         });
         chosen(input, true);
         tell("fallback");
+        if (generation !== revision) throw aborted();
         return attempt(input, false, onProgress, 2);
       }
     },
@@ -801,6 +813,7 @@ export function modelError(err, inBrowser = false, noun = "model") {
   if (inBrowser === true) {
     const press = noun === "voice" ? "press Play again." : "try again.";
     if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved " + noun + " was damaged. Reconnect, then " + press;
+    if (code === "offline") return "The " + noun + " couldn’t download. Reconnect, then " + press;
     if (CONNECTION.has(code) || code === "truncated" || code === "module_load_failed")
       return "The " + noun + " couldn’t download. Check your connection, then " + press;
     if (/^http_4/.test(code)) return "The " + noun + " couldn’t download. Try again later.";
@@ -809,6 +822,7 @@ export function modelError(err, inBrowser = false, noun = "model") {
     return "The " + noun + " stopped. Try again.";
   }
   if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved model was damaged. Reconnect and try again." + ref;
+  if (code === "offline") return "The model couldn’t download. Reconnect and try again." + ref;
   if (CONNECTION.has(code)) return connMsg("The model couldn’t download.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;

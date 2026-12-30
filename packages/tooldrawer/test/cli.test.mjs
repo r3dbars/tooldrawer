@@ -107,6 +107,9 @@ describe("tooldrawer CLI contract", () => {
     const res = await runCli(["--help"]);
     assert.equal(res.code, 0, res.stderr);
     assert.match(res.stdout, /tooldrawer/i);
+    const examples = res.stdout.split("Quick commands")[1].split("\n\n")[0].split("\n").slice(1);
+    assert.equal(examples.length, 5);
+    for (const line of examples) assert.match(line, / -o \S+$/, line);
     for (const cmd of [
       "speak",
       "transcribe",

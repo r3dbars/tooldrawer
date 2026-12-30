@@ -1,5 +1,7 @@
 // First-party events. No DOM text, filenames, raw exceptions, URLs,
 // tool arguments, media or user identifiers. Detailed reports require opt-in.
+import { closest } from "./closest.js";
+import { searchPageTool } from "../search-paths.js";
 import { directoryBuild } from "../edition.js";
 
 import { heapPct, watchPressure } from "./pressure.js";
@@ -300,6 +302,8 @@ function activePanelTicket() {
   return panelTicket;
 }
 
+export const canGiveFeedback = id => reporting(id) && consentCurrent() && canSend();
+
 const canSend = () => {
   if (collectorBlocked) return false;
   if (!panel) return true;
@@ -319,6 +323,10 @@ export function acceptPanelTicket(value) {
   const issued = Number(value.slice(0, 13));
   if (!Number.isFinite(issued) || now - issued >= TICKET_LIFETIME_MS) {
     rejectPanelTicket(value);
+    if (panel && !hadTicket) {
+      hadTicket = true;
+      showDiagnostics(true);
+    }
     return;
   }
   if (value === panelTicket) {
@@ -336,10 +344,16 @@ export function acceptPanelTicket(value) {
   if ((hadTicket || visit) && (audit !== wasAudit || run !== wasRun)) cohortRuns = new Set();
   if (!audit) loss = ordinaryLoss;
   else if (!run || loss.run !== run) loss = { count: 0, run };
+  const firstValid = awaitingTicket;
+  awaitingTicket = false;
   panelTicket = value;
   panelTicketAt = Math.min(now, issued);
   hadTicket = true;
   collectorBlocked = false;
+  if (firstValid) {
+    if (!visit && !panelOff && !privacySignal()) setPanelReporting(true, true);
+    else syncPanelControls();
+  }
   showDiagnostics();
 }
 
@@ -611,7 +625,17 @@ function reportableValue(k, v) {
 
 export function metric(event, action, data = {}) {
   if (typeof event !== "string" || typeof action !== "string") return;
-  if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
+  if (event === "error") {
+    // A breadcrumb can look like a valid lowercase label. Only keep known error fields.
+    if (!ERROR_STAGES.includes(action)) return;
+    const fields = clean(data, ERROR_KEYS);
+    const { err_name, err_code, status, online } = data ?? {};
+    if (ERROR_NAME_SET.has(err_name)) fields.err_name = err_name;
+    if (ERROR_CODES.includes(err_code)) fields.err_code = err_code;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) fields.status = status;
+    if (typeof online === "boolean") fields.online = online;
+    data = fields;
+  } else if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
     const { err_msg: _dropped, ...rest } = data;
     data = rest;
   }
@@ -691,6 +715,17 @@ function send(event, action, data) {
     // even if a caller supplied a getter that changes between reads.
     data.tool = eventTool;
     if (!validRunFields(event, action, data.stage, panel)) return false;
+    if (Object.hasOwn(data, "backend")) {
+      const backend = backendLabel(data.backend);
+      if (backend) data.backend = backend;
+      else delete data.backend;
+    }
+    // A fractional measurement or a long suspension must not lose the whole report.
+    for (const key of Object.keys(data)) {
+      if (key !== "ms" && !key.endsWith("_ms")) continue;
+      if (typeof data[key] !== "number") delete data[key];
+      else data[key] = Math.min(key === "blocked_ms" ? 600000 : 86400000, Math.max(0, Math.round(data[key])));
+    }
     // The envelope follows the same rule: a mistaken event, action or tool
     // name is never sent, since it could carry content too.
     if (typeof event !== "string" || typeof action !== "string" || typeof (data.tool ?? tool) !== "string") return false;
@@ -800,7 +835,7 @@ const enums = {
   model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
   asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES, fallback_reason: FALLBACK_REASONS,
   format: ["audio", "video", "image", "text", "application", "other"],
-  err_site: ERROR_SITES,
+  err_site: ERROR_SITES, err_name: ERROR_NAMES, err_code: ERROR_CODES, execution: ["main"],
 };
 // Generated model labels: an unknown string still says a label was sent.
 const modelLabelSets = { model_rev: MODEL_REV_LABELS, model_variant: MODEL_VARIANTS, runtime: RUNTIMES };
@@ -965,6 +1000,7 @@ export function modelTimer(model_id, { backend, attempt, load, helper, ...labels
     // A stage the caller timed itself (for example in a Worker) keeps that time.
     const own = typeof extra?.ms === "number" && Number.isFinite(extra.ms) && extra.ms >= 0;
     const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(own ? extra.ms : t - last)) };
+    if (stage === "fallback") Object.assign(fields, clean(extra, ["err_name", "err_code", "execution", "gpu_vendor"]));
     if (stage === "fetch_start") fetchStart = t;
     if (stage === "fetch_done") totals.fetch_ms = own ? fields.ms : Math.round(t - (fetchStart ?? start));
     else if (CUMULATIVE[stage]) totals[CUMULATIVE[stage]] = fields.ms;
@@ -990,7 +1026,7 @@ export function modelTimer(model_id, { backend, attempt, load, helper, ...labels
     mark,
     fail(err, errorStage = "model_fetch", extra) {
       try {
-        if (state === "closed") return;
+        if (state !== "open") return;
         state = "closed";
         const { err_name, err_code, status } = errorFields(err);
         emit("failed", extra, { err_name, err_code, ...(status ? { status } : {}) });
@@ -1186,6 +1222,24 @@ export function firstValue(id, stage, extra = {}) {
   } catch {}
 }
 
+// A tool guide opened in a new tab may have no access to this tab's audit mark.
+function markAuditLinks() {
+  function mark(event) {
+    if (event.defaultPrevented) return;
+    const link = closest(event.target, "a[href]:not([download])");
+    if (!link || link.origin !== location.origin) return;
+    const path = link.pathname;
+    if (path !== "/" && path !== "/tools" && !reportableTool(path.slice(1), false) && !searchPageTool(path)) return;
+    const params = new URLSearchParams(link.search);
+    if (params.has("td_probe")) return;
+    params.set("td_probe", "audit");
+    if (qaRun) params.set("td_qa_run", qaRun);
+    else params.delete("td_qa_run");
+    link.search = params;
+  }
+  for (const type of ["click", "auxclick", "contextmenu"]) window.addEventListener(type, mark);
+}
+
 export function startMetrics(page, embedded = false) {
   // Never assigned in website builds, so the minifier drops what only a card does.
   if (typeof __SITE_BUILD__ === "undefined") panel = embedded;
@@ -1232,11 +1286,15 @@ export function startMetrics(page, embedded = false) {
       sessionStorage.removeItem("td-probe");
       sessionStorage.removeItem("td-qa-run");
     }
-    probe ||= sessionStorage.getItem("td-probe") === "audit";
-    const kept = sessionStorage.getItem("td-qa-run");
-    qaRun = probe && validQaRun(kept) ? kept : undefined;
+    // Storage may silently ignore a new run or a reset.
+    if (!qaRun && audit !== "0") {
+      probe ||= sessionStorage.getItem("td-probe") === "audit";
+      const kept = sessionStorage.getItem("td-qa-run");
+      if (probe && validQaRun(kept)) qaRun = kept;
+    }
   } catch {}
   if (!panel) {
+    if (typeof __CARD_BUILD__ === "undefined" && audit === "audit") markAuditLinks();
     // Detailed reports need opt-in. Otherwise basic diagnostics run unless
     // this browser turned them off or signals GPC or Do Not Track.
     webStarted = true;
@@ -1375,14 +1433,18 @@ function diagnosticsDisclosure(parent) {
 
 const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts and feedback with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text, error messages or chat content.";
 
+// A cached card can still tell its host how a run ended before it gets a fresh ticket.
+let awaitingTicket = false;
+const outcomesOnly = () => awaitingTicket && !visit && !outcomesBlocked();
+
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();
   if (diagnosticButton) {
-    diagnosticHeading.textContent = "Card diagnostics: " + (visit ? "on" : "off");
-    diagnosticButton.textContent = visit ? "Turn off diagnostics" : "Turn on diagnostics";
+    diagnosticHeading.textContent = "Card diagnostics: " + (outcomesOnly() ? "chat outcomes only" : visit ? "on" : "off");
+    diagnosticButton.textContent = visit || outcomesOnly() ? "Turn off diagnostics" : "Turn on diagnostics";
     // The heading already shows it. This tells a screen reader.
     diagnosticStatus.className = "sr-only";
-    diagnosticStatus.textContent = visit ? "Diagnostics on" : "Diagnostics off";
+    diagnosticStatus.textContent = outcomesOnly() ? "Chat outcomes only" : visit ? "Diagnostics on" : "Diagnostics off";
   }
 }
 
@@ -1407,8 +1469,9 @@ function setPanelReporting(on, limited = false) {
   if (on && openedAction) metric("tool_opened", openedAction);
 }
 
-function showDiagnostics() {
-  if (!panel || !panelTicket || document.getElementById("td-panel-diagnostics")) return;
+function showDiagnostics(expired = false) {
+  if (!panel || (!panelTicket && !expired) || diagnosticButton || document.getElementById("td-panel-diagnostics")) return;
+  awaitingTicket = expired;
   const details = document.createElement("details");
   details.id = "td-panel-diagnostics";
   const summary = document.createElement("summary");
@@ -1416,7 +1479,12 @@ function showDiagnostics() {
   details.append(summary);
   diagnosticButton = document.createElement("button");
   diagnosticButton.type = "button";
-  diagnosticButton.onclick = () => setPanelReporting(!visit, true);
+  diagnosticButton.onclick = () => {
+    if (awaitingTicket && !visit && panelOff && !privacySignal()) {
+      panelOff = false;
+      syncPanelControls();
+    } else setPanelReporting(!visit && !outcomesOnly(), true);
+  };
   diagnosticStatus = document.createElement("div");
   diagnosticStatus.setAttribute("role","status");
   details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Run reports also carry the random ID ToolDrawer’s server created for the request that opened this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
@@ -1425,7 +1493,7 @@ function showDiagnostics() {
   if (panels) panels.before(details);
   else document.body.prepend(details);
   // Decide once per card. Neither a second result nor a reconnect overrides Off.
-  if (!visit && !consented && !privacySignal())
+  if (panelTicket && !visit && !consented && !privacySignal())
     setPanelReporting(true, true);
 }
 

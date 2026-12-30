@@ -469,7 +469,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
         // Whole samples per stretch, counted from the start of the new video, so
         // rounding never adds up and sound stays with the picture.
         const pieces = run.pieces.map(({ from, to, before }) => {
-          const count = Math.round((before + to - from) * rate) - Math.round(before * rate);
+          const count = Math.round((before + (to - from)) * rate) - Math.round(before * rate);
           return { first: Math.round(from * rate), count, fade: Math.min(Math.round(FADE * rate), count >> 1), opens: from > 0, closes: to < length - 0.001 };
         });
         let n = 0, at = 0, next = null;

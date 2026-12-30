@@ -244,6 +244,27 @@ for (const [label, nav, reason] of [
   });
 }
 
+test("a missing GPU is timed on the same load as the CPU download", async t => {
+  const log = capture(t);
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.after(onDiagnostic(e => { if (e.event === "model_load" && e.action === "start") now = 7; }));
+  swap(t, "navigator", { ...DESKTOP, gpu: null });
+  fakeWorker(t, w => {
+    now = 30;
+    w.onmessage({ data: { type: "td", kind: "model_load", stage: "fetch_start" } });
+    now = 273;
+    w.onmessage({ data: { result: "cpu" } });
+  });
+  const { createEngine } = await engineModule(t);
+  assert.equal(await createEngine("voice").run(voice), "cpu");
+  const [start, fallback, fetch, ready] = log.entries.filter(e => e.event === "model_load");
+  assert.equal(fallback.action, "fallback");
+  assert.equal(fallback.fields.load, start.fields.load);
+  assert.equal(fallback.fields.err_code, "webgpu_unavailable");
+  assert.deepEqual([fallback.fields.attempt, fallback.fields.ms, fetch.fields.ms, ready.fields.load_ms], [1, 7, 23, 273]);
+});
+
 test("a GPU run records webgpu, then gpu_failed when it moves to the CPU", async t => {
   const log = capture(t);
   swap(t, "navigator", { ...DESKTOP, gpu: { requestAdapter: async () => ({ info: { vendor: "Apple" }, features: new Set() }) } });

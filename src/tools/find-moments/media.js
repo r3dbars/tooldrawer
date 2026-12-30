@@ -34,6 +34,7 @@ export function isAbortError(err, signal) {
 }
 
 export function createWorkerClient(signal, onProgress) {
+  signal?.throwIfAborted();
   const worker = videoWorker(resolveOrigin() + "/edit-video-runtime/moments-worker.js" + build);
   let nextId = 1;
   let closed = false;
@@ -45,7 +46,7 @@ export function createWorkerClient(signal, onProgress) {
   };
 
   worker.onmessage = ({ data }) => {
-    if (!data) return;
+    if (closed || !data) return;
     if (data.type === "progress") {
       onProgress?.(data);
       return;
@@ -415,9 +416,43 @@ export async function showAt(video, time, signal) {
  * In a video that keeps a picture up for long, a jump in Safari's engine can leave the old picture up for
  * good. A second jump inside the new picture shows it. `since(t)` is that picture's start in player time,
  * or null for ordinary video. `time` is where the player is or is going back to.
+ *
+ * Chrome can show the next picture instead, seconds early, with no place that shows the right one. Then
+ * `picture(t)` reads it from the file, as pictureAt does, and it covers the player until the player's own
+ * picture is due. `cover` is that canvas, if there is one.
  */
-export function watchJumps(player, since, signal) {
-  let going, busy;
+export function watchJumps(player, since, signal, picture) {
+  let going, busy, cover, due;
+  const uncover = () => {
+    cover?.remove();
+    cover = null;
+  };
+  const untilDue = () => {
+    if (!cover || player.paused) return;
+    if (!player.seeking && player.currentTime >= due - 0.005) uncover();
+    else requestAnimationFrame(untilDue);
+  };
+  // False when the player has moved on meanwhile.
+  async function hide(t, shown) {
+    const right = await picture?.(t);
+    try {
+      if (player.seeking) return true;
+      if (!right) return uncover(), true;
+      if (player.currentTime < right.from - 0.005 || player.currentTime >= shown - 0.005) return false;
+      const next = document.createElement("canvas");
+      next.className = "fm-cover";
+      next.width = player.videoWidth;
+      next.height = player.videoHeight;
+      right.sample.draw(next.getContext("2d"), 0, 0, next.width, next.height);
+      due = shown;
+      uncover();
+      player.after(cover = next);
+      untilDue();
+      return true;
+    } finally {
+      right?.sample.close();
+    }
+  }
   const near = t => Math.abs(player.currentTime - t) < (player.paused ? 0.001 : 0.25);
   const go = async t => {
     player.currentTime = t;
@@ -427,7 +462,13 @@ export function watchJumps(player, since, signal) {
     for (let tries = 0; tries < 5; tries++) {
       let t = player.currentTime;
       going = undefined;
-      let from = shownTime(player) === null ? await since(t) : null;
+      const shown = shownTime(player);
+      if (shown > t + 0.005) {
+        if (await hide(t, shown)) return;
+        continue;
+      }
+      uncover();
+      let from = shown === null ? await since(t) : null;
       // pictureSince looks 1 ms ahead. A paused player just before a cut shows the picture before it.
       if (from > t && player.paused) from = await since(from - 0.002);
       if (player.seeking) return; // Its end starts a new check.
@@ -445,8 +486,10 @@ export function watchJumps(player, since, signal) {
   player.addEventListener("seeked", () => {
     busy ??= check().catch(() => {}).finally(() => { going = busy = undefined; });
   }, { signal });
+  player.addEventListener("play", untilDue, { signal });
   return {
     get time() { return going ?? player.currentTime; },
+    get cover() { return cover; },
     async done() {
       if (player.seeking) await seekEnd(player, signal);
       await busy;
@@ -455,11 +498,11 @@ export function watchJumps(player, since, signal) {
 }
 
 /**
- * Saves the picture the player shows, and says when in the file it is. Drawing
+ * Saves the picture the player shows, or its cover, and says when in the file it is. Drawing
  * leaves playback alone. A hidden second copy of the video would too, but in
  * Safari's engine the first picture drawn from one is blank.
  */
-export async function captureFramePng(video, signal) {
+export async function captureFramePng(video, signal, cover) {
   signal?.throwIfAborted();
   if (video.seeking) await seekEnd(video, signal);
   if (!(video.readyState >= 2 && video.videoWidth > 0)) throw new Error("No picture to save yet.");
@@ -469,7 +512,7 @@ export async function captureFramePng(video, signal) {
   try {
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.getContext("2d").drawImage(cover ?? video, 0, 0, canvas.width, canvas.height);
     // toBlob takes its snapshot synchronously, so the canvas can go now.
     encoded = new Promise(resolve => canvas.toBlob(resolve, "image/png"));
   } finally {

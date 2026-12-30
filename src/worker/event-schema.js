@@ -300,12 +300,16 @@ export function schemaFields() {
 // How a visit arrived (ref_cat, via) belongs only on a website page_viewed.
 const entryMisplaced = e => (e.surface !== "web" || !BASIC_ENTRY_EVENTS.includes(e.event)) &&
   BASIC_ENTRY.some(k => Object.hasOwn(e, k));
+const callLinkMisplaced = e => Object.hasOwn(e, "call_link") &&
+  (e.surface !== "panel" || !CALL_LINK_EVENTS.includes(e.event));
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
+  // Translate only this sentinel. The schema still rejects unrecognized labels.
+  if (e.backend === "unknown") e.backend = "other";
   // Older clients sent scrubbed messages. Keep their event without the free text.
   if (Object.hasOwn(e, "err_msg")) delete e.err_msg;
   // Why a run has no call ID belongs only on a card's run start, at any level.
-  if (Object.hasOwn(e, "call_link") && (e.surface !== "panel" || !CALL_LINK_EVENTS.includes(e.event))) delete e.call_link;
+  if (callLinkMisplaced(e)) delete e.call_link;
   if (e.basic === true) {
     for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
     if (entryMisplaced(e)) for (const key of BASIC_ENTRY) delete e[key];
@@ -335,8 +339,10 @@ export function validEvent(e) {
     // Defaults stay narrow even if stripUnsafeFields was skipped.
     (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
     (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
-    entryMisplaced(e) ||
-    (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
+    callLinkMisplaced(e) || entryMisplaced(e) ||
+    // Each allowed check starts with its tool ID in snake case.
+    (ev === "quality" && (typeof e.check !== "string" || !e.check.startsWith(e.tool.replaceAll("-", "_") + "_") ||
+      e.items == null || e.issues == null)) ||
     !validRunFields(ev, e.action, e.stage, e.surface === "panel") ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.

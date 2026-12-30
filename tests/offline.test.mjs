@@ -316,7 +316,7 @@ test("failed releases leave only one resumable shell alongside the complete buil
   }
 });
 
-// A stale video URL still returns 200, with the deployed build's bytes and no-cache.
+// Simulate the deployed route, including its check of pinned runtime URLs.
 const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   ? videoRuntime(new URL(path, SITE), new Request(SITE + path), build, gen.VIDEO_LIBRARIES, () => new Response("worker " + build))
   : get(path);
@@ -386,6 +386,9 @@ test("a tab missing its exact script, worker or library cannot run another relea
   const replies = await Promise.all(paths.map(path => sw.ask(path)));
   assert.deepEqual(replies.map(r => r.ok), [false, false, false]);
   for (const reply of replies) assert.equal(await reply.text(), "");
+  // A previous deployment could still answer stale video URLs with 200 and its own bytes.
+  d.network = () => new Response("other build", { headers: { "cache-control": "public, no-cache" } });
+  for (const path of paths.slice(1)) assert.equal((await sw.ask(path)).status, 404);
 });
 
 test("Clear cache wins over a second tab's queued save and a restarted controller", async () => {
@@ -538,19 +541,35 @@ test("a release change during a save cannot store another build's video worker u
   assert.equal(await (await sw.ask(url)).text(), "worker " + gen.APP_BUILD);
 });
 
-test("a mixed video update cannot replace the working shell, even after earlier failed installs", async () => {
-  const d = device(runtimeSite(gen.APP_BUILD)), first = d.start(), url = moments(gen.APP_BUILD);
+async function failedVideoUpdate(reply, expected) {
+  const site = runtimeSite(gen.APP_BUILD), d = device(site), first = d.start(), url = moments(gen.APP_BUILD);
+  const path = "/find-moments", html = await (await get(path)).text();
   await first.install();
   await first.send({ keep: [url] });
   const complete = d.shells(), saved = d.stores.get("td-offline-code-v1");
   // A version that reached the shared code cache before an earlier install stopped.
   await saved.put(moments("bbbbbbbbbbbb"), await saved.match(url));
   const next = "aaaaaaaaaaaa", update = d.start(other().replace(`build:"${gen.APP_BUILD}"`, `build:"${next}"`));
-  await assert.rejects(update.install(), /another build/);
+  d.network = request => SITE + request === moments(next) ? reply(request) : site(request);
+  await assert.rejects(update.install(), expected);
+  assert.ok(d.asked.includes(moments(next)));
   assert.deepEqual(d.shells(), complete);
   assert.deepEqual((await saved.keys()).map(r => r.url), [url]);
   d.online = false;
   assert.equal(await (await first.ask(url)).text(), "worker " + gen.APP_BUILD);
+  const restarted = d.start();
+  assert.equal(await (await restarted.ask(path, page)).text(), html);
+  assert.equal(await (await restarted.ask("/tools.js?v=" + gen.JS_VERSION)).text(), withBuildFiles(gen).TOOLS_JS);
+  assert.equal(await (await restarted.ask(url)).text(), "worker " + gen.APP_BUILD);
+}
+
+test("a mixed video update returning 404 cannot replace the working shell, even after earlier failed installs", async () => {
+  await failedVideoUpdate(runtimeSite(gen.APP_BUILD), { message: "HTTP 404", missing: true });
+});
+
+test("a mixed video update returning legacy no-cache bytes cannot replace the working shell", async () => {
+  const legacy = () => new Response("worker " + gen.APP_BUILD, { headers: { "cache-control": "public, no-cache" } });
+  await failedVideoUpdate(legacy, { message: "Video runtime is from another build" });
 });
 
 test("a video tool's worker follows the build", async () => {

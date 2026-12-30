@@ -11,6 +11,7 @@ npm run parity -- --port 9371                          # every case on every sur
 npm run parity -- --port 9371 --tools cutout,voice     # some tools
 npm run parity -- --port 9371 --surfaces cli,local-mcp # no browser
 npm run parity -- --port 9371 --variants second        # only the second cases
+npm run parity -- --port 9371 --variants stereo        # Clean Up Audio on the website and in chat
 ```
 
 It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they leave no case with two surfaces to compare. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
@@ -48,6 +49,8 @@ There are two sets of cases:
 
 - **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Remove Fillers & Pauses cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
 - **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a 44.1 kHz MP3 of over a minute with background noise, in stereo for Speech to Text and in mono for Clean Up Audio, where the website keeps stereo and the package does not. Every surface has to decode, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
+
+- **Stereo cleanup** compares only the website and chat panel. Each gets the same three seconds of noisy speech on the left, half a second of silence and then the same passage on the right. Both saved WAVs must keep two channels at 48 kHz for 6.5 seconds. Each passage must have at least 20 dB of channel separation in the right direction and the two exports must agree sample for sample. Scores use `stereo.web:panel.` so both mono comparisons stay separate.
 
 ## Surface contracts
 
@@ -96,11 +99,15 @@ For Background Remover the CPU comparisons keep their original limits. The GPU c
 
 For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 synthetic text input from the seeded benchmark. Keeping that input fixed removes differences in fonts across computers. The content of `scripts/parity/upscale-reference.json` comes from the following saved PNGs, decoded to RGBA with `readImage` and measured with `fingerprint` in `photos.mjs`.
 
-| Surface | Model | Expected picture | Source |
+| Surface | Finished backend | Expected picture | Source |
 | --- | --- | --- | --- |
-| Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
-| Hosted chat panel | Real-ESRGAN 4× | 960 × 720 | Chrome CPU save matching the website pixels |
-| CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Decoded CLI and stdio PNGs with Detail 100 to match the browser |
+| Website | CPU, forced | 960 × 720 | Chrome save with the edge correction in `keepColor` |
+| Hosted chat panel | CPU | 960 × 720 | Chrome save matching the website pixels |
+| CLI and local MCP | WebGPU | 960 × 720 | Package save at Detail 100 on an Apple M5 Max |
+| CLI and local MCP | CPU | 960 × 720 | The same, with the faster routes refused. 105 of 691,200 pixels differ from WebGPU, by 1 level |
+| CLI and local MCP | Core ML | **Unverified** | Nobody has measured it, so a save that finishes there fails |
+
+The GPU and the CPU round a few pixels differently, so the package has an exact reference for each. `runPackage` watches the package's model sessions ([backend.mjs](../scripts/parity/backend.mjs)) and records the route that finished, after any fallback, in `<surface>.backend.json`. The save must match that route's hash. Matching another route's hash fails, and so does a save with no recorded backend. The [saved-output audit](output-audit.md) requires both records and checks them again. The command and local MCP must still agree on every pixel, so a run where one finishes on the GPU and the other on the CPU fails that pair, even when each matches its own reference. The tool's own result and telemetry do not change. The CPU hash comes from an Apple silicon Mac. A different processor may round differently and would fail until it is measured. A null in `upscale-reference.json` means unmeasured. Replace it only with a hash from a run that recorded that backend.
 
 The package defaults to Detail 50. This case requests 100 so it compares the same blend on all four surfaces. Each save must match its own dimensions and decoded pixel hash exactly. Pairs that share a rasterizer still compare pixels. Pairs that mix the website with another surface record `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes, because canvas, GPU and Detail defaults can still differ. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 

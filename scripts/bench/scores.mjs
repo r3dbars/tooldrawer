@@ -3,6 +3,7 @@
 // "bench.<task>.<adapter>" without them, so the two never share a scoreKey. A guard run
 // (run.mjs --guard) writes "guard.bench.<task>": quality values only, no gates, no costs.
 import { score } from "../loop/contracts.mjs";
+import { gitRunner } from "../loop/history.mjs";
 import { TOOL_METRICS, SHIPPED, toolOf } from "./tool-metrics.mjs";
 import { editVideoQuality } from "./tasks/edit-video-refs.mjs";
 import { reframeVideoQuality } from "./tasks/reframe-video-refs.mjs";
@@ -49,6 +50,13 @@ QUALITY["remove-music"] = (s) => [
   ...each(s, "vocal_sisdr_db", "vocalSisdrDb", "db", "higher"),
   ...each(s, "music_suppression_db", "musicSuppressionDb", "db", "higher"),
 ];
+
+// A later score:collect reads the saved report independently of the gate writer.
+// Once the checkout changes, every subsequent snapshot of this run stays dirty.
+export function benchCheckpoint(report, git = gitRunner()) {
+  report.dirty ||= git("rev-parse", "HEAD") !== report.head || !!git("status", "--porcelain");
+  return { commit: report.head, dirty: report.dirty };
+}
 
 export function benchScores(row, { run_id, git, at } = {}) {
   const shipped = SHIPPED[row.task] === row.id;

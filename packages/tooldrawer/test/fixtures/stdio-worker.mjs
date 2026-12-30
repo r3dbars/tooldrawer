@@ -6,6 +6,13 @@ import { writeOutputFile } from "../../src/core/io.mjs";
 
 globalThis.fetch = async () => { throw Error("Unexpected network access"); };
 
+LOAD.speak = async () => {
+  // Hold the import until the parent sends its cancellation.
+  process.send({ loading: true });
+  await once(process, "message");
+  return () => { throw Error("Tool started after cancellation"); };
+};
+
 let late;
 LOAD.transcribe = async () => async ({ inputPath, outputPath, overwrite, signal, onProgress, offline }) => {
   if (!offline) throw Error("Expected offline input");

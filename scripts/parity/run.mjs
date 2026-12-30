@@ -7,7 +7,7 @@
 //   npm run parity -- --port 9371                       every case on every surface
 //   npm run parity -- --port 9371 --tools cutout,voice  only these tools
 //   npm run parity -- --port 9371 --surfaces cli,local-mcp   skip the browser
-//   npm run parity -- --port 9371 --variants second     only the second cases (first, second)
+//   npm run parity -- --port 9371 --variants second     only the second cases (first, second, stereo)
 //   --keep         keep the inputs and saved results in dist/parity-<port> (report.json always stays)
 //   --retain-external   allow failure archives for outside fixtures too (requires clearance)
 //   --compare-only compare the results a --keep run left in dist/parity-<port> without running again
@@ -97,11 +97,11 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
 
   // 4. Compare and score.
   const report = { partial: !!(tools || surfaces || variants || again || runFailed), commit: git.commit, dirty: git.dirty, at, run_id, port, cases: [] };
-  const hear = await listener(join(dir, "heard"));
+  const hear = p.cases.some(c => c.heard) ? await listener(join(dir, "heard")) : undefined;
   async function retain(c, reason) {
     if (again) return;
     const file = c.input.file;
-    const builtIn = file ? ["transcribe.wav", "recording.mp3", "recording-mono.mp3", "clean-audio.wav", "cutout.png", "upscale.png",
+    const builtIn = file ? ["transcribe.wav", "recording.mp3", "recording-mono.mp3", "clean-audio.wav", "clean-audio-stereo.wav", "cutout.png", "upscale.png",
       "edit-video.mp4", "reframe-video.mp4", "find-moments.mp4"].includes(file) && !Object.hasOwn(PINNED_EXTERNAL_INPUTS, file)
       : c.tool === "voice";
     if (!builtIn && !opts["retain-external"]) {
@@ -134,8 +134,8 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
       log(`${c.id} ${surface} default ${result.ok ? "pass" : "FAIL"} (${result.reason ?? "worst frame PSNR: " + result.worstPsnr})\n`);
     if (c.photos) {
       for (const [name, o] of Object.entries(c.photos.outputs)) {
-        const model = o.model ? ` ${o.model} ${o.sizeMatch && o.pixelMatch ? "matches released pixels" : "DIFFERS from release"}` : "";
-        log(`${c.id} ${name} ${o.width}×${o.height}${model}\n`);
+        const model = o.model ? ` ${o.model} ${o.sizeMatch && o.pixelMatch ? "matches released pixels" : o.unverified ? "UNVERIFIED: " + o.unverified : "DIFFERS from release"}` : "";
+        log(`${c.id} ${name} ${o.width}×${o.height}${o.backend ? " on " + o.backend : ""}${model}\n`);
       }
       const d = c.photos.webDefault;
       if (d) log(`${c.id} website default ${d.backend || "unknown"} vs CPU ${d.ok ? "pass" : "FAIL"}\n`);

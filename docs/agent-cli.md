@@ -98,7 +98,7 @@ For a persistent agent such as OpenClaw, install the package on the machine that
 | Path | How it connects | Best for | Where work runs |
 | --- | --- | --- | --- |
 | **Interactive chat** | Remote connector `https://tooldrawer.app/mcp` in Claude or ChatGPT | Reviewing audio, text or image edges in an inline UI panel | Browser sandbox inside chat (files chosen in the panel never upload) |
-| **Local CLI** | `tooldrawer <command> --json` from shell / bash tools | Scripts, pipelines, CI, and agents with terminal access | Local Node.js process on your disk |
+| **Local CLI** | `tooldrawer list --json` from shell / bash tools | Scripts, pipelines, CI, and agents with terminal access | Local Node.js process on your disk |
 | **Local stdio MCP** | `tooldrawer mcp` over stdio | Claude Code, Codex CLI, Gemini CLI, Cursor calling tools directly on local files | Local Node.js process on your disk |
 | **Headless `/mcp`** | Remote Streamable HTTP `https://tooldrawer.app/mcp` without a UI host | Discovering tools (`find_tool`) and handing back a prefilled web link (`open_tool`) | Lightweight catalog lookup on `tooldrawer.app`; user opens the returned link locally |
 

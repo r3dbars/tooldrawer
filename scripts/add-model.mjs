@@ -184,12 +184,15 @@ export function checkManifest(manifest, { text, cliCopy } = {}) {
   if (cliCopy !== undefined && cliCopy !== text) {
     fail("manifest", "CLI copy differs (run node scripts/sync-cli-shared.mjs)");
   }
+  const validSize = bytes => Number.isSafeInteger(bytes) && bytes > 0;
   const checkBlob = (where, f) => {
-    if (!Number.isSafeInteger(f.bytes) || f.bytes <= 0) fail(where, "bytes must be a positive integer");
+    if (!validSize(f.bytes)) fail(where, "bytes must be a positive integer");
     if (!HEX64.test(f.sha256 ?? "")) fail(where, "sha256 must be 64 lowercase hex characters");
     if (!Array.isArray(f.parts)) return fail(where, "parts must be a list");
-    const want = Math.ceil(f.bytes / BLOCK);
-    if (f.parts.length !== want) fail(where, `parts has ${f.parts.length} hashes, expected ${want} for ${f.bytes} bytes`);
+    if (validSize(f.bytes)) {
+      const want = Math.ceil(f.bytes / BLOCK);
+      if (f.parts.length !== want) fail(where, `parts has ${f.parts.length} hashes, expected ${want} for ${f.bytes} bytes`);
+    }
     f.parts.forEach((p, i) => {
       if (!BASE64_SHA256.test(p ?? "") || Buffer.from(p, "base64").length !== 32) fail(where, `parts[${i}] is not a base64 SHA-256`);
     });
@@ -208,7 +211,7 @@ export function checkManifest(manifest, { text, cliCopy } = {}) {
       const where = key + " " + name;
       for (const k of Object.keys(file)) if (!["bytes", "parts", "sha256", "gzip", "compact"].includes(k)) fail(where, `unknown field "${k}"`);
       checkBlob(where, file);
-      if ("gzip" in file && !(Number.isSafeInteger(file.gzip) && file.gzip > 0 && file.gzip < file.bytes)) {
+      if ("gzip" in file && (!validSize(file.gzip) || (validSize(file.bytes) && file.gzip >= file.bytes))) {
         fail(where, "gzip must be a positive byte count smaller than bytes");
       }
       if ("compact" in file) {

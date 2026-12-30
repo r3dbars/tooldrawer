@@ -1019,12 +1019,12 @@ export async function collect(request, env, ctx, card = false) {
       }
     if (audit && !env.PROBE) env = Object.assign(Object.create(env), { PROBE: "audit" });
     // A QA run id rides only on audit traffic. The signed ticket wins, then the
-    // request header, then the page's mark. A run id on real traffic, or a
+    // request header, then the audit query, then the page's mark. A run id on real traffic, or a
     // malformed one, is refused: the request with the header, or the marked event.
     const runHeader = request.headers.get("X-ToolDrawer-QA-Run");
     const probed = audit || !!env.PROBE;
     if (runHeader !== null && (!probed || !validQaRun(runHeader))) return reject(env, ctx, card, "schema", 400, headers);
-    const batchRun = env.PROBE === "audit" ? ticket?.qa_run || runHeader || undefined : undefined;
+    const batchRun = env.PROBE === "audit" ? ticket?.qa_run || runHeader || auditRun(env) : undefined;
     const accepted = [];
     let stripped = 0, basicStripped = 0;
     for (let i = 0; i < events.length; i++) {

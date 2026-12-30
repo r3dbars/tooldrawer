@@ -307,6 +307,17 @@ test("@transcribe @error Retry replaces a broken cached sample and the next visi
   await page.evaluate(async bucket => {
     const cache = await caches.open(bucket);
     await cache.put("/examples/jfk.wav", new Response("damaged"));
+    const remove = Cache.prototype.delete;
+    Cache.prototype.delete = function (key, ...args) {
+      if (String(key).endsWith("/examples/jfk.wav")) return Promise.resolve(false);
+      return remove.call(this, key, ...args);
+    };
+    const original = window.fetch;
+    window.fetch = (url, options) => {
+      if (String(url).endsWith("/examples/jfk.wav") && options?.cache !== "reload")
+        return Promise.resolve(new Response("damaged"));
+      return original(url, options);
+    };
   }, sampleBucket);
   const sample = page.locator("#tx-sampleBtn"), output = page.locator("#tx-output");
   await sample.click();

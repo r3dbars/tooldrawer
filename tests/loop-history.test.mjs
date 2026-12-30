@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { loopTemp } from "./loop-temp.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
-import { loadScores, saveScores, saveFromDist, resolveBaseline, checkBaseline, trend, formatTrend, storeDir,
+import { loadScores, saveScores, saveFromDist, saveMerged, resolveBaseline, checkBaseline, trend, formatTrend, storeDir,
   canonical, storedCommits, main } from "../scripts/loop/history.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40);
@@ -72,6 +72,36 @@ test("loadScores merges dist and store, short and full shas, without duplicates"
   assert.equal(loadScores(B, { dist, store }).length, 1);
   assert.deepEqual(loadScores(C, { dist, store }), []);
   assert.deepEqual(loadScores("not-a-sha", { dist, store }), []);
+});
+
+test("a clean record filed under another commit cannot qualify that commit or a merge", () => {
+  for (const misplaced of ["dist", "store"]) {
+    const paths = dirs(), dir = paths[misplaced];
+    const file = appendScores([rec(B, 1)], { dir });
+    renameSync(file, join(dir, A + ".jsonl"));
+    assert.throws(() => loadScores(A, paths), /commit.*file/);
+    assert.throws(() => saveMerged(C, { ...paths, trees: ids => new Map(ids.map(id => [id, "tree"])) }), /commit.*file/);
+    assert.deepEqual(loadScores(C, paths), []);
+    if (misplaced === "dist") assert.throws(() => saveFromDist(null, paths), /commit.*file/);
+  }
+});
+
+test("an unknown merge tree cannot borrow clean scores, even from another unknown tree", () => {
+  const paths = dirs();
+  saveScores([rec(B, 1)], paths);
+  const result = saveMerged(A, { ...paths, trees: () => new Map() });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.from, []);
+  assert.equal(result.added, 0);
+  assert.deepEqual(loadScores(A, paths), []);
+});
+
+test("a verified short name cannot lend records from a different tree sharing its prefix", () => {
+  const paths = dirs(), short = B.slice(0, 7);
+  saveScores([rec(short, 0.93), rec(B, 1)], paths);
+  const trees = ids => new Map(ids.map(id => [id, id === B ? "different" : "same"]));
+  assert.equal(saveMerged(A, { ...paths, trees }).ok, true);
+  assert.deepEqual(loadScores(A, paths).map(r => r.value), [0.93]);
 });
 
 test("saveFromDist copies one commit or all and survives a dist wipe", () => {

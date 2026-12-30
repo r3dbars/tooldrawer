@@ -4,6 +4,7 @@ import { categoriesFor, categoryId, categoryLabel, expandTitleMatches, quickMatc
 import { classifyIntent } from "../../tools/intent-category.js";
 import { isBareFilename } from "../../tools/search-filenames.js";
 import { metric, reportError } from "../metrics.js";
+import { rememberReturnTool, restoreToolFocus } from "../focus.js";
 
 const noMatch = "No clear match for this request.";
 
@@ -65,7 +66,12 @@ export function installDirectory() {
       (mod) => {
         intentMod = mod;
         intentPending = null;
-        if (search.value.trim()) render();
+        if (search.value.trim()) {
+          // Ranking can replace the recovery button after someone tabs to it.
+          const recovering = noteEl?.contains(document.activeElement);
+          render();
+          if (recovering) (noteEl.querySelector("button") || search).focus({ preventScroll: true });
+        }
         return mod;
       },
       (err) => {
@@ -124,14 +130,16 @@ export function installDirectory() {
     // Reversed titles like Text to Speech and Speech to Text share every word.
     // Match the actual title before the temporary keyword ranking.
     if (query.length <= 512) {
-      const exact = catalog.find(item => item.name.toLowerCase() === query.toLowerCase());
+      const title = query.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+      const exact = catalog.find(item => item.name.toLowerCase() === title);
       if (exact) return { tools: [exact, ...catalog.filter(t => t !== exact)], matched: 1, message: "" };
       const hit = aliases.get(query.toLowerCase().replace(/[-_\s]+/g, " "));
       if (hit) return { tools: [hit, ...catalog.filter(t => t !== hit)], matched: 1, message: "" };
     }
     if (intentMod) return intentMod.rankTools(query, catalog);
     // Enter can open a quick match before the full ranker loads.
-    if (isBareFilename(query.slice(0, 512), catalog)) return { tools: catalog, matched: 0, message: noMatch };
+    // The quick matcher treats an empty set of searchable words as browsing.
+    if (!/[a-z0-9]/i.test(query) || isBareFilename(query.slice(0, 512), catalog)) return { tools: catalog, matched: 0, message: noMatch };
     return quickMatch(query, catalog);
   }
 
@@ -279,7 +287,7 @@ export function installDirectory() {
       }
       return;
     }
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" && !e.shiftKey) {
       const first = visibleCards()[0];
       if (first) {
         e.preventDefault();
@@ -388,12 +396,12 @@ export function installDirectory() {
 
   grid.addEventListener("click", (e) => {
     const link = e.target.closest("a.tool");
-    // Directory-only tools have no accepted tool label in the collector.
-    if (!link || link.dataset.dirBeta) return;
+    if (!link) return;
     if (!e.defaultPrevented && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-      // Back may recreate the document. Remember only the public destination.
-      try { history.replaceState({ ...history.state, tdReturnTool: link.dataset.tool }, ""); } catch {}
+      rememberReturnTool(link.dataset.tool);
     }
+    // Directory-only tools have no accepted tool label in the collector.
+    if (link.dataset.dirBeta) return;
     const vis = visibleCards();
     const rank = vis.indexOf(link) + 1;
     const extra = lastQuery ? { tool: link.dataset.tool, rank, intent: classifyIntent(lastQuery) } : { tool: link.dataset.tool, rank };
@@ -401,11 +409,5 @@ export function installDirectory() {
   });
 
   render();
-  document.defaultView?.addEventListener("pageshow", () => {
-    const chosen = history.state?.tdReturnTool;
-    if (!chosen || performance.getEntriesByType("navigation")[0]?.type === "reload") return;
-    requestAnimationFrame(() => {
-      if (document.activeElement === document.body) cards.find(card => card.dataset.tool === chosen)?.focus();
-    });
-  });
+  document.defaultView?.addEventListener("pageshow", event => restoreToolFocus(cards, { traversal: event.persisted }));
 }

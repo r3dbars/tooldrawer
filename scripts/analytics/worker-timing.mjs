@@ -41,7 +41,12 @@ export const WORKER_GRAPHQL = `query WorkerTiming($account: String!, $script: St
   }
 }`;
 
-const ms = us => (us == null || !Number.isFinite(Number(us)) ? null : Math.round(Number(us)) / 1000);
+// Analytics Engine returns numeric strings too. Keep missing measurements separate from zero.
+function num(value) {
+  const n = typeof value === "string" && value.trim() ? Number(value) : value;
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+const ms = us => num(us) == null ? null : Math.round(us) / 1000;
 
 // The GraphQL reply for one window as dataset rows: cpu, wall and request.
 export function workerRows(period, groups) {
@@ -49,8 +54,8 @@ export function workerRows(period, groups) {
   if (!g.length) return [];
   if (g.length !== 1) throw Error("Expected one script group, got " + g.length);
   const { sum, quantiles: q } = g[0];
-  const requests = Number(sum.requests) || 0, errors = Number(sum.errors) || 0;
-  const mean = requests && Number.isFinite(Number(sum.wallTime)) ? ms(Number(sum.wallTime) / requests) : null;
+  const requests = num(sum.requests), errors = num(sum.errors), wall = num(sum.wallTime);
+  const mean = requests && wall != null ? ms(wall / requests) : null;
   return [
     [period, "cpu", "all", "worker", requests, ms(q.cpuTimeP50), ms(q.cpuTimeP95), ms(q.cpuTimeP99), null, errors],
     [period, "wall", "all", "worker", requests, ms(q.wallTimeP50), ms(q.wallTimeP95), ms(q.wallTimeP99), mean, errors],
@@ -93,21 +98,27 @@ export function upstreamRows(period, data) {
   const out = [];
   for (const r of Array.isArray(data) ? data : []) {
     const route = label(r.route) ?? "other", upstream = label(r.upstream) ?? "other";
-    const n = Number(r.rows_n) || 0, waits = Number(r.waits) || 0, sum = Number(r.wait_ms_sum) || 0, notOk = Number(r.not_ok) || 0;
-    const num = v => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+    const n = num(r.rows_n), waits = num(r.waits), sum = num(r.wait_ms_sum), notOk = num(r.not_ok);
     if (r.shape === "request")
-      out.push([period, "upstream", route, upstream, n, num(r.p50_ms), num(r.p95_ms), num(r.p99_ms), n ? sum / n : null, notOk]);
+      out.push([period, "upstream", route, upstream, n, num(r.p50_ms), num(r.p95_ms), num(r.p99_ms), n && sum != null ? sum / n : null, notOk]);
     else if (r.shape === "minute")
-      out.push([period, "upstream_sum", route, upstream, waits, null, null, null, waits ? sum / waits : null, notOk]);
+      out.push([period, "upstream_sum", route, upstream, waits, null, null, null, waits && sum != null ? sum / waits : null, notOk]);
   }
   return out;
 }
 
-const fmt = v => (v == null ? "-" : Number(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 100) / 100));
+const fmt = v => num(v) == null ? "-" : String(v >= 100 ? Math.round(v) : Math.round(v * 100) / 100);
 
 // A p95 (or, for summed waits, mean) that rose past its floor and by a quarter, with 30 samples in
 // each window. Medium at half again. There is no interval on a percentile, so never high.
 export function workerTimingFindings({ rows, skipped = 0, window }) {
+  // Require UTC timestamps from the puller. Date.parse alone rolls impossible dates forward.
+  for (const key of ["from", "to", "baseline_from", "baseline_to"]) {
+    const value = window?.[key];
+    const time = typeof value === "string" ? Date.parse(value) : NaN;
+    const iso = Number.isFinite(time) ? new Date(time).toISOString() : null;
+    if (!iso || (value !== iso && value !== iso.replace(".000Z", "Z"))) throw Error("Invalid Worker timing window");
+  }
   const by = { current: new Map(), baseline: new Map() };
   for (const r of rows) {
     if (!by[r.period] || !WORKER_TIMING_COLUMNS.every(c => c in r) || !Object.hasOwn(RISE_FLOOR_MS, r.metric)) { skipped++; continue; }
@@ -121,14 +132,14 @@ export function workerTimingFindings({ rows, skipped = 0, window }) {
     const worker = route === "all";
     const field = metric === "upstream_sum" ? "mean_ms" : "p95_ms";
     if (worker) {
-      summary[metric + "_ms"] = `p50 ${fmt(now.p50_ms)}, p95 ${fmt(now.p95_ms)}, p99 ${fmt(now.p99_ms)} (n ${Math.round(now.samples)})` +
-        (before ? `; baseline p95 ${fmt(before.p95_ms)} (n ${Math.round(before.samples)})` : "");
+      summary[metric + "_ms"] = `p50 ${fmt(now.p50_ms)}, p95 ${fmt(now.p95_ms)}, p99 ${fmt(now.p99_ms)} (n ${fmt(now.samples)})` +
+        (before ? `; baseline p95 ${fmt(before.p95_ms)} (n ${fmt(before.samples)})` : "");
     } else {
       summary[`${metric}.${route}.${upstream}`] = (field === "p95_ms" ? `p50 ${fmt(now.p50_ms)}, p95 ${fmt(now.p95_ms)}` : `mean ${fmt(now.mean_ms)}`) +
-        ` (n ${Math.round(now.samples)})` + (before ? `; baseline ${fmt(before[field])}` : "");
+        ` (n ${fmt(now.samples)})` + (before ? `; baseline ${fmt(before[field])}` : "");
     }
-    const cur = Number(now[field]), base = Number(before?.[field]);
-    if (!before || !(now.samples >= MIN_RUNS) || !(before.samples >= MIN_RUNS) || !Number.isFinite(cur) || !Number.isFinite(base)) continue;
+    const cur = num(now[field]), base = num(before?.[field]);
+    if (cur == null || base == null || (num(now.samples) ?? 0) < MIN_RUNS || (num(before.samples) ?? 0) < MIN_RUNS) continue;
     if (cur - base < RISE_FLOOR_MS[metric] || cur < LATENCY_RISE * base) continue;
     const name = worker ? `worker.${metric}_ms_p95` : metric === "upstream" ? `upstream.${route}.${upstream}.ms_p95` : `upstream.${route}.${upstream}.ms_mean`;
     makeFinding(ctx, { source: "edge", metric: name, cohort: { runtime: "worker" },

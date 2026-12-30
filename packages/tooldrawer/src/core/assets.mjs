@@ -23,8 +23,6 @@ import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" w
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifestFiles from "../shared/model-files.json" with { type: "json" };
 import upscaleModels from "../shared/upscale-model.json" with { type: "json" };
-// Same object tests mutate (loopback synth keys). Keep upscale pins on it.
-const manifest = Object.assign(manifestFiles, upscaleModels);
 import { getCacheDir, isInsideDir, sweepCacheDebris } from "./cache-dir.mjs";
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
@@ -36,7 +34,8 @@ export { getCacheDir, isInsideDir, sweepCacheDebris };
 // Some browser models are pinned upstream and have no ToolDrawer mirror.
 const videoModels = { ...videoOrigins, ...clarityOrigin };
 const upstreamModel = key => originModels[key] ?? videoModels[key];
-export const modelFor = key => upstreamModel(key) ?? manifest[key];
+// Doctor compares the unmodified website manifest with the site's digest.
+export const modelFor = key => upstreamModel(key) ?? manifestFiles[key] ?? upscaleModels[key];
 
 // Model files each tool needs, by manifest key. `tooldrawer doctor` checks the same list.
 // The video tools use several models, listed in video-assets.mjs and reframe-assets.mjs.
@@ -81,7 +80,7 @@ function isCacheCandidate(dirPath) {
 }
 
 // Why the cache could not be used, with what to do about it.
-function cacheError(err, dir, bytes) {
+export function cacheError(err, dir, bytes) {
   const code = err?.code === "hash_mismatch" ? "cache_unavailable" : nodeErrorCode(err);
   const [message, hint] = code === "quota_exceeded"
     ? [`There is not enough disk space for this model in ${dir}.`, `Free up at least ${formatBytes(bytes)}, or set TOOLDRAWER_CACHE_DIR to a folder on another disk.`]
@@ -272,7 +271,7 @@ async function downloadBufferImpl(
     const contentLength = Number(response.headers.get("content-length"));
     const hasContentEncoding = hasGzipEncoding(response.headers);
     const total =
-      !hasContentEncoding && Number.isFinite(contentLength) && contentLength > 0
+      gzip && !hasContentEncoding && Number.isFinite(contentLength) && contentLength > 0
         ? start + contentLength
         : expectedTotal;
 
@@ -293,7 +292,10 @@ async function downloadBufferImpl(
 
     // fetch undoes the gzip encoding, so what arrives is the start of the raw file.
     if (partial && (!gzip || hasContentEncoding)) {
-      file = await open(partial, constants.O_WRONLY | constants.O_CREAT, 0o600).catch(() => null);
+      // A full response replaces the old prefix even if this transfer also stops early.
+      if (!start) await removeFile(partial);
+      const flags = constants.O_WRONLY | constants.O_CREAT | (start ? 0 : constants.O_EXCL);
+      file = await open(partial, flags, 0o600).catch(() => null);
     }
 
     const reader = response.body.getReader();
@@ -741,7 +743,7 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
 // Inventory and remove only the precise model names in this release.
 async function modelFiles(cacheDir, options) {
   const [files, reframe, findMoments, identifySpeakers, removeMusic] = await Promise.all([
-    filesIn(cacheDir, [manifest, originModels, videoModels], options),
+    filesIn(cacheDir, [manifestFiles, upscaleModels, originModels, videoModels], options),
     filesIn(join(cacheDir, REFRAME_FOLDER), [reframeOrigins], options),
     filesIn(join(cacheDir, FIND_MOMENTS_FOLDER), [findMomentsOrigins], options),
     filesIn(join(cacheDir, IDENTIFY_SPEAKERS_FOLDER), [identifySpeakersOrigins], options),
@@ -876,7 +878,8 @@ export async function clearCache() {
   }
   for (const folder of [cacheDir, join(cacheDir, REFRAME_FOLDER), join(cacheDir, FIND_MOMENTS_FOLDER),
     join(cacheDir, IDENTIFY_SPEAKERS_FOLDER), join(cacheDir, REMOVE_MUSIC_FOLDER)]) {
-    await sweepCacheDebris(folder, { abandonedMs: 0 });
+    // Current partials were already counted above. Keep other revisions resumable.
+    await sweepCacheDebris(folder, { abandonedMs: 0, includeParts: false });
   }
   return { cacheDir, removedFiles, freedBytes };
 }

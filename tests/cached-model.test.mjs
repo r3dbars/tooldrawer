@@ -123,6 +123,21 @@ test("denied storage without cancellation reports the fallback and downloads onc
   assert.deepEqual(requests, [key]);
 });
 
+test("cancel while reopening denied storage sends no cache error", async t => {
+  const { store, requests } = fixture(t);
+  replace(t, navigator, "locks", { value: { request: (_, opts, run) => run() } });
+  const stop = new AbortController(), notes = [];
+  let opens = 0;
+  globalThis.caches.open = async () => {
+    if (++opens === 1) return store;
+    stop.abort();
+    throw new DOMException("Denied", "SecurityError");
+  };
+  await assert.rejects(modelBytes(key, hash, bytes.length, stop.signal, n => notes.push(n)), { name: "AbortError" });
+  assert.deepEqual(notes, []);
+  assert.deepEqual(requests, []);
+});
+
 test("decoded compact entries are left alone, not reported as corrupt", async t => {
   const { requests, saved } = fixture(t);
   const notes = [];
@@ -311,6 +326,21 @@ test("a denied lock still lets the library recheck and remove confirmed damage",
     assert.equal(await dropDamaged(models, "m"), true);
     assert.equal(saved.has(url), false);
   }
+});
+
+test("an unreadable cache entry does not prevent repair of later files", async t => {
+  const { store, saved } = fixture(t);
+  const root = "https://huggingface.co/onnx-community/m/resolve/main/";
+  const files = { "a.json": { sha256: hash }, "b.onnx": { sha256: hash } };
+  saved.set(root + "a.json", new Response(bytes));
+  saved.set(root + "b.onnx", new Response(bytes.with(0, 99)));
+  const match = store.match;
+  store.match = async url => {
+    if (url === root + "a.json") throw new TypeError("Read failed");
+    return match(url);
+  };
+  assert.equal(await dropDamaged({ m: { files } }, "m"), true);
+  assert.deepEqual([...saved.keys()], [root + "a.json"]);
 });
 
 test("only a library's damaged files are dropped, and a decoded compact copy counts as good", async t => {

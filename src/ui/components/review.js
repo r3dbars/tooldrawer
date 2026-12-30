@@ -11,7 +11,7 @@ export function reviewPlayer(prefix) {
     <audio preload="metadata" id="${prefix}-original"></audio>
     <button type="button" class="td-listen" id="${prefix}-play" aria-label="Play recording">${icon("M7 4v16l13-8z")}${icon("M8 5v14M16 5v14","pause")}</button>
     <div class="tx-seek"><canvas width="700" height="88" aria-hidden="true"></canvas>
-      <input type="range" value="0" min="0" step=".01" aria-label="Recording position">
+      <input type="range" value="0" min="0" aria-label="Recording position">
     </div>
     <span></span>
   </div>`;
@@ -39,6 +39,8 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true, onTime) 
   const hasWebAudio = () => typeof AudioCtx() === "function";
   const isPaused = () => fbActive ? !fbPlaying : audio.paused;
   const isEnded = () => fbActive ? fbEnded : audio.ended;
+  // A fixed step can leave the decoded end between two selectable positions.
+  seek.step = "any";
   function clampTime(t) {
     const max = fbDuration || Number(seek.max) || 0;
     const n = Number.isFinite(t) ? t : 0;
@@ -122,16 +124,21 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true, onTime) 
     const decoding = fbBuffer
       ? Promise.resolve(fbBuffer)
       : (fbDecode ??= decodeBlob(src, ctxRef).then(buf => {
-          if (fbActive && blobSource === src) {
+          if (fbDecode === decoding) {
             fbBuffer = buf;
             if (Number.isFinite(buf.duration) && buf.duration > 0) {
               fbDuration = buf.duration;
-              if (!(Number(seek.max) > 0)) seek.max = fbDuration;
+              // The decoded recording can be shorter or longer than the initial estimate.
+              if (Number(seek.max) !== fbDuration) {
+                seek.max = fbDuration;
+                fbOffset = clampTime(fbOffset);
+                updateTime();
+              }
             }
           }
           return buf;
         }, err => {
-          if (blobSource === src) fbDecode = null;
+          if (fbDecode === decoding) fbDecode = null;
           throw err;
         }));
     return Promise.all([resuming, decoding]).then(() => {
@@ -358,7 +365,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true, onTime) 
     seeked(gesture ? gesture.from : pending ?? seek.valueAsNumber ?? 0, !!gesture);
     gesture = null;
   });
-  // The range steps by 10 ms, too fine for a key press in either layout.
+  // Keep horizontal arrows at five seconds regardless of the range precision.
   seek.onkeydown = event => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
@@ -408,7 +415,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true, onTime) 
     pendingSeek = null;
     audio.src = URL.createObjectURL(source);
     // MediaRecorder files can lack a finite duration in their metadata.
-    seek.max = duration;
+    seek.max = fbDuration;
     updateTime();
     listen.hidden = false;
   }

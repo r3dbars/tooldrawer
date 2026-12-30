@@ -3,7 +3,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
-import { cueSeconds, decodeTranscript, isWebVtt, subtitleBlocks, subtitleText } from "../formats.js";
+import { cueSeconds, decodeTranscript, isWebVtt, subtitleBlocks, subtitleMilliseconds, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
   assignedSpeakerLabel,
@@ -222,11 +222,9 @@ export function summarizeSpeakers(turns, speakerMeta, options = {}) {
 
   const stats = speakerMeta.map((meta, idx) => {
     const mine = meta.id === meta.id ? (turnsBySpeaker.get(meta.id) || []) : [];
-    let speakingTotal = 0;
-    for (let i = 0; i < mine.length; i++) {
-      speakingTotal += Math.max(0, mine[i].end - mine[i].start);
-    }
-    const speakingSec = round3(speakingTotal);
+    // A reassignment can put overlapping turns under one speaker. Keep both rows.
+    const spans = mergeIntervals(mine.map(t => [t.start, t.end]));
+    const speakingSec = round3(spans.reduce((sum, [start, end]) => sum + Math.max(0, end - start), 0));
     const prev = existingMap.get(meta.id);
     let sample;
     if (
@@ -260,20 +258,14 @@ export function summarizeSpeakers(turns, speakerMeta, options = {}) {
   return stats;
 }
 
+// Even finite seconds can overflow when rounded to the subtitle clock.
+const validClock = seconds => Number.isSafeInteger(subtitleMilliseconds(seconds));
+
 function parseTimestampToken(raw) {
-  const clean = String(raw || "").trim().replace(",", ".");
-  const parts = clean.split(":");
-  if (parts.length === 3) {
-    const h = Number(parts[0]);
-    const m = Number(parts[1]);
-    const s = Number(parts[2]);
-    if (Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(s)) return h * 3600 + m * 60 + s;
-  } else if (parts.length === 2) {
-    const m = Number(parts[0]);
-    const s = Number(parts[1]);
-    if (Number.isFinite(m) && Number.isFinite(s)) return m * 60 + s;
-  }
-  return NaN;
+  const parts = raw.replace(",", ".").split(":").map(Number);
+  if (parts.length === 2) parts.unshift(0);
+  const [h, m, s] = parts;
+  return parts.length === 3 ? h * 3600 + m * 60 + s : NaN;
 }
 
 function parseSrtOrVtt(text) {
@@ -288,7 +280,7 @@ function parseSrtOrVtt(text) {
     if (!match) continue;
     const start = parseTimestampToken(match[1]);
     const end = parseTimestampToken(match[2]);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    if (!validClock(start) || !validClock(end)) continue;
     const body = subtitleText(lines.slice(timeIdx + 1), vtt);
     if (!body) continue;
     segments.push({
@@ -358,6 +350,7 @@ function readJsonRows(list, requireTimedWords = false) {
     end = Number(end);
     if (!Number.isFinite(start)) continue;
     if (!Number.isFinite(end) || end < start) end = start;
+    if (!validClock(start) || !validClock(end)) throw new RangeError("Invalid subtitle time.");
     out.push({ start: cueSeconds(Math.max(0, start)), end: cueSeconds(Math.max(start, end)), text });
   }
   return out.sort((a, b) => a.start - b.start);
@@ -564,7 +557,8 @@ export function splitTranscriptAtTurns(segments, sortedTurns) {
     const seg = segments[i];
     const { start, end } = segmentTimes(seg);
     const text = String(seg.text || "").replace(/\s+/g, " ").trim();
-    if (seg.said || !text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    // Moving a single word to a later slice can reverse words that started together.
+    if (seg.said || !text.includes(" ") || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       out.push(seg);
       continue;
     }
@@ -580,8 +574,7 @@ export function splitTranscriptAtTurns(segments, sortedTurns) {
       out.push(seg);
       continue;
     }
-    // One word is too short to tell two people apart by where it starts and stops.
-    const saidBy = text.includes(" ") ? wholePhraseSpeaker(start, end, inside) : null;
+    const saidBy = wholePhraseSpeaker(start, end, inside);
     if (saidBy != null) {
       out.push({ ...seg, saidBy });
       continue;
@@ -885,7 +878,7 @@ export function applySpeakerEdits(result, edits = {}) {
   const labelFor = (id, fallback) => {
     if (!speakerIdPresent(id)) return fallback || "Unknown";
     if (Object.prototype.hasOwnProperty.call(renames, id)) {
-      const custom = String(renames[id] ?? "").trim();
+      const custom = String(renames[id] ?? "").replace(/\s+/g, " ").trim();
       if (custom) return custom;
     }
     return baseSpeakers.get(id)?.label || fallback || id;

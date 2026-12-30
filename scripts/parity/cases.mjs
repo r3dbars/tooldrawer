@@ -126,7 +126,14 @@ export const SECOND_CASES = named("second", {
     edit: { from: /^quick$/i, to: /^friday\W?$/i, gone: ["opening", "um"], kept: ["launch", "days", "question"] },
   },
 });
-export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASES });
+const MONO = "The package saves Clean Up Audio as mono.";
+const stereo = named("stereo", {
+  "clean-audio": {
+    surfaces: ["web", "panel"], leftOut: { cli: MONO, "local-mcp": MONO },
+    output: "wav", input: { file: "clean-audio-stereo.wav" },
+  },
+});
+export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASES, stereo });
 
 // Pairs of surfaces that run on the same runtime. The directory edition is its own build of the
 // same app code, in the same browser. Their results must be identical;

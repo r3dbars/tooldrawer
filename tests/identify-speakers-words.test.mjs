@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { phrases } from "../src/tools/formats.js";
 import { formatSpeakers } from "../src/tools/identify-speakers/export.js";
-import { attachTranscript, parseTranscript } from "../src/tools/identify-speakers/format.js";
+import { applySpeakerEdits, attachTranscript, parseTranscript } from "../src/tools/identify-speakers/format.js";
 
 const words = [
   { start: 0.1, end: 0.55, text: "Set" },
@@ -55,10 +55,59 @@ test("inconsistent text or incomplete word timing fails explicitly instead of di
   }
 });
 
+test("words with tied starts keep their times and order across a speaker change", () => {
+  const turns = [
+    { start: 0, end: 1.2, speakerId: "a", speaker: "A" },
+    { start: 1.2, end: 3, speakerId: "b", speaker: "B" },
+  ];
+  const words = [{ start: 1, end: 2, text: "Keep" }, { start: 1, end: 1.1, text: "going" }];
+  const result = attachTranscript({ durationSec: 3, turns }, parseTranscript({ text: "Keep going", words }));
+  assert.deepEqual(result.turns.map(t => [t.start, t.end, t.speakerId, t.text]),
+    [[1, 2, "b", "Keep"], [1, 1.1, "a", "going"]]);
+  for (const format of ["json", "txt", "srt", "vtt"])
+    assert.match(formatSpeakers(result, format), /Keep[\s\S]*going/);
+});
+
+test("a single word crossing two speaker changes belongs to the largest overlap", () => {
+  const turns = [
+    { start: 0, end: 1.2, speakerId: "a", speaker: "A" },
+    { start: 1.2, end: 1.9, speakerId: "b", speaker: "B" },
+    { start: 1.9, end: 3, speakerId: "c", speaker: "C" },
+  ];
+  const result = attachTranscript({ durationSec: 3, turns }, [{ start: 1, end: 2, text: "Good" }]);
+  assert.deepEqual(result.turns.map(t => [t.start, t.end, t.speakerId, t.text]), [[1, 2, "b", "Good"]]);
+});
+
 test("single-source transcripts retain phrase and word formats", () => {
   const segments = phrases(words);
   assert.deepEqual(parseTranscript({ segments }), segments);
   assert.deepEqual(parseTranscript({ segments, words: [] }), segments);
   assert.deepEqual(parseTranscript({ words: words.map(({ start, end, text }) => ({ start, end, word: text })) }), words);
   assert.deepEqual(parseTranscript({ chunks: [{ timestamp: [0.1, 1.4], text: "Set wait go." }] }), segments);
+});
+
+test("merging or reassigning overlapping turns counts shared seconds once and keeps both rows", () => {
+  const base = {
+    durationSec: 10,
+    speakers: ["A", "B", "C"].map(id => ({ id, label: id })),
+    turns: [
+      { id: "one", speakerId: "A", start: 0, end: 5, text: "First" },
+      { id: "two", speakerId: "B", start: 3, end: 7, text: "Second" },
+      { id: "three", speakerId: "C", start: 7, end: 10, text: "Third" },
+    ],
+  };
+  assert.deepEqual(applySpeakerEdits(base).speakers.map(s => s.speakingSec), [5, 4, 3]);
+  for (const edit of [{ merges: { B: "A" } }, { turnOverrides: { two: "A" } }]) {
+    const result = applySpeakerEdits(base, { ...edit, renames: { A: " Lee  Ray " } });
+    const saved = JSON.parse(formatSpeakers(result, "json"));
+    assert.deepEqual(saved.speakers.map(s => [s.id, s.speakingSec, s.share, s.turnCount]), [
+      ["A", 7, 0.7, 2], ["C", 3, 0.3, 1],
+    ]);
+    assert.equal(saved.speakers[0].label, "Lee Ray");
+    assert.deepEqual(saved.turns.map(t => t.speaker), ["Lee Ray", "Lee Ray", "C"]);
+    assert.deepEqual(saved.turns.map(t => t.overlap), [false, false, false]);
+    for (const format of ["txt", "srt", "vtt"]) {
+      assert.equal(formatSpeakers(result, format).match(/Lee Ray/g)?.length, 2);
+    }
+  }
 });

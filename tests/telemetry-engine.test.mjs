@@ -95,6 +95,17 @@ test("only real network codes ask the person to check their connection", () => {
   assert.match(modelError(new Error("Model loading stalled. Check your connection and try again.")), /^Model loading stalled/);
 });
 
+test("offline downloads explain how to retry on the website and in chat", t => {
+  harness(t, () => {}, { onLine: false });
+  const error = new TypeError("Failed to fetch https://example.com/model");
+  assert.equal(modelError(error, true), "The model couldn’t download. Reconnect, then try again.");
+  assert.equal(modelError(error, true, "voice"), "The voice couldn’t download. Reconnect, then press Play again.");
+  assert.equal(modelError({ code: "offline" }, "linked"), "The model couldn’t download. Reconnect and try again. (Code: offline)");
+  error.cacheRemoved = true;
+  assert.equal(modelError(error, true), "The saved model was damaged. Reconnect, then try again.");
+  assert.equal(modelError({ status: 503 }, true), DOWNLOADS_DOWN);
+});
+
 test("adapter vendors fall into fixed buckets", () => {
   assert.equal(gpuVendor({ vendor: "apple" }), "apple");
   assert.equal(gpuVendor({ vendor: "NVIDIA Corporation" }), "nvidia");
@@ -159,6 +170,23 @@ test("prepare, then speak: the first real job after a prepared load is its first
   assert.equal(first.backend, "webgpu");
   assert.ok(Number.isInteger(first.first_infer_ms) && first.first_infer_ms >= 0);
   assert.equal(first.first_infer_ms, first.ms, "timed from the job's own start, not since ready");
+});
+
+test("cancelling at GPU fallback closes the load once and skips the CPU request", async t => {
+  const log = capture(t);
+  const engine = createEngine("voice");
+  const { requests } = harness(t, (w, { gpu }) => w.reply(gpu
+    ? { error: "GPU device lost", errorName: "InvalidStateError", errorStage: "model_session" }
+    : { result: "cpu" }));
+  await assert.rejects(engine.run(voice, ({ phase }) => {
+    if (phase === "fallback") {
+      engine.cancel();
+      engine.cancel();
+    }
+  }), { name: "AbortError" });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(log.loads(), ["start", "fallback", "cancelled"]);
+  assert.deepEqual(log.errors().map(e => e.fields.fallback), [true]);
 });
 
 test("a GPU failure is reported with fallback before the CPU retry loads", async t => {

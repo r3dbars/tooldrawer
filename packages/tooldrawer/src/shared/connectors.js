@@ -100,7 +100,7 @@ export const LOCAL_CLI_COMMANDS = [
   cliRow("claude-code", "Claude Code", "local"),
   cliRow("codex", "Codex CLI", "local"),
   cliRow("gemini", "Gemini CLI", "local"),
-  { id: "cli", name: "Direct CLI", cmd: "npx -y tooldrawer <tool> --json" },
+  { id: "cli", name: "Direct CLI", cmd: LOCAL_NPX + " list --json" },
 ];
 
 export const LOCAL_CLI_EXAMPLES = Object.freeze({

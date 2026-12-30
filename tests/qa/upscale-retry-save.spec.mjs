@@ -36,7 +36,7 @@ test("@upscale @retry saving the old image keeps the replacement available", asy
   await page.evaluate(() => window.choosePhoto("first.png"));
   await expect(page.getByText("Showing first.png")).toBeVisible();
   await page.evaluate(() => window.choosePhoto("second.png"));
-  const retry = page.getByRole("button", { name: "Retry" });
+  const retry = page.getByRole("button", { name: "Load again" });
   await expect(retry).toBeVisible();
   await page.getByRole("button", { name: "Save PNG" }).click();
   await expect(retry).toBeVisible();

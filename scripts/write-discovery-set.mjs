@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readArgs } from "./args.mjs";
+import { NO_MCP, claudeEnv } from "./claude-env.mjs";
 
 const values = readArgs(null, import.meta, {
   set: { type: "string" }, style: { type: "string", default: "plain" }, out: { type: "string" },
@@ -78,10 +79,10 @@ function run(writer, prompt, cwd, name) {
   const last = join(cwd, `${name}.last.txt`);
   // No tools, no MCP servers and no saved session: the writer sees only the prompt.
   const [cmd, args] = writer === "claude"
-    ? ["claude", ["-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]]
+    ? ["claude", ["-p", "--output-format", "text", "--tools", "", ...NO_MCP, "--no-session-persistence"]]
     : ["codex", ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--disable", "apps", "--disable", "plugins", "-o", last, "-"]];
   return new Promise((done) => {
-    const child = spawn(cmd, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { cwd, env: claudeEnv(), stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));

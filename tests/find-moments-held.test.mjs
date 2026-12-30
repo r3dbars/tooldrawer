@@ -78,7 +78,7 @@ function jumper() {
   const player = new EventTarget(), went = [];
   let at = 0;
   Object.assign(player, { paused: true, seeking: false, went });
-  Object.defineProperty(player, "currentTime", { get: () => at, set(time) {
+  Object.defineProperty(player, "currentTime", { configurable: true, get: () => at, set(time) {
     went.push(Number(time.toFixed(3)));
     at = time;
     player.seeking = true;
@@ -132,4 +132,68 @@ test("a jump into a held picture goes by where that picture starts, and says the
   await jumps.done();
   assert.deepEqual(player.went, [25, 20], "nor when it is right at the start of a picture");
   stop.abort();
+});
+
+test("a picture the player shows too early is covered by the right one until it is due", async t => {
+  const names = ["VideoFrame", "document", "requestAnimationFrame"], was = names.map(name => globalThis[name]);
+  t.after(() => names.forEach((name, i) => { if (was[i]) globalThis[name] = was[i]; else delete globalThis[name]; }));
+  // Pictures at 0, 10 and 20 s. From 12 s on the player already shows the one from 20 s.
+  const own = time => time >= 12 ? 20 : time >= 10 ? 10 : 0, right = time => time >= 20 ? 20 : time >= 10 ? 10 : 0;
+  globalThis.VideoFrame = class { constructor(video) { this.timestamp = own(video.currentTime) * 1e6; } close() {} };
+  globalThis.document = { createElement: () => ({ getContext() { return this; }, remove() { onPage.delete(this); } }) };
+  let tick;
+  globalThis.requestAnimationFrame = go => { tick = go; };
+  const { watchJumps } = await import("../src/tools/find-moments/media.js");
+  const onPage = new Set(), player = Object.assign(jumper(), { videoWidth: 640, videoHeight: 360, after: canvas => onPage.add(canvas) });
+  let open = 0;
+  const jumps = watchJumps(player, async () => assert.fail("Chrome is not asked to jump twice"), undefined, async time => {
+    open++;
+    return { from: right(time), sample: { draw: (canvas, ...rect) => { canvas.shows = right(time); assert.deepEqual(rect, [0, 0, 640, 360]); }, close: () => open-- } };
+  });
+  const go = async time => { player.currentTime = time; await jumps.done(); };
+  await go(5);
+  assert.equal(jumps.cover ?? null, null);
+  await go(15);
+  assert.equal(jumps.cover.shows, 10);
+  assert.deepEqual([...onPage], [jumps.cover]);
+  assert.deepEqual(player.went, [5, 15], "the player stays where it was put");
+  await go(18);
+  assert.deepEqual([[...onPage].length, jumps.cover.shows], [1, 10]);
+  await go(5);
+  assert.deepEqual([onPage.size, jumps.cover], [0, null]);
+  // It stays while the player plays on, up to the player's own picture.
+  await go(18);
+  player.paused = false;
+  player.dispatchEvent(new Event("play"));
+  Object.defineProperty(player, "currentTime", { configurable: true, get: () => 19.9, set() {} });
+  tick();
+  assert.equal(onPage.size, 1);
+  Object.defineProperty(player, "currentTime", { configurable: true, get: () => 20.01, set() {} });
+  tick();
+  assert.equal(onPage.size, 0);
+  assert.equal(open, 0, "every picture is let go");
+});
+
+test("a late answer never covers a place the person has left", async t => {
+  const was = globalThis.VideoFrame;
+  t.after(() => { if (was) globalThis.VideoFrame = was; else delete globalThis.VideoFrame; });
+  globalThis.VideoFrame = class { constructor(video) { this.timestamp = (video.currentTime >= 12 ? 20 : 0) * 1e6; } close() {} };
+  const { watchJumps } = await import("../src/tools/find-moments/media.js");
+  const player = jumper();
+  let closed = 0;
+  // Meanwhile the line goes to 5 s and gets there.
+  const jumps = watchJumps(player, async () => null, undefined, async () => {
+    player.currentTime = 5;
+    await new Promise(done => setTimeout(done, 20));
+    return { from: 10, sample: { draw: () => assert.fail("drawn"), close: () => closed++ } };
+  });
+  player.currentTime = 15;
+  await new Promise(done => setTimeout(done, 40));
+  await jumps.done();
+  assert.deepEqual([jumps.cover ?? null, closed, player.currentTime], [null, 1, 5]);
+  // A file that cannot be read leaves what the player shows.
+  const plain = jumper(), left = watchJumps(plain, async () => null, undefined, async () => null);
+  plain.currentTime = 15;
+  await left.done();
+  assert.equal(left.cover ?? null, null);
 });
