@@ -343,7 +343,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }
     if (method !== "GET" || range) throw fault("Unsupported model download request", "not_supported");
     const signal = options?.signal ?? input?.signal ?? undefined;
-    if (stopped(signal)) throw stopped(signal);
+    if (signal?.aborted) throw stopped(signal);
     if (scope.onlyCachedModels) throw fault("Skipped uncached model download", "cancelled");
     // Without Web Crypto no block can be checked. Refuse rather than load unverified bytes.
     if (typeof crypto === "undefined" || !crypto.subtle) {

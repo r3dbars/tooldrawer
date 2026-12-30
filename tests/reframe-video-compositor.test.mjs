@@ -8,6 +8,7 @@ import {
   BlobSource, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, VideoSample, registerDecoder, registerEncoder,
 } from "mediabunny";
 import { MAX_REFRAME_MINUTES, canReframeVideo, handheld, previewLead } from "../src/tools/reframe-video/support.js";
+import { drawerRecovery } from "../src/tools/studio-recovery.js";
 import { createScratch, drawRegion, guideTransform, paintFrame, paintGuide } from "../src/tools/reframe-video/compositor.js";
 import { createReframePlayer, faceAt, frameTime, pickLabel, placeName } from "../src/tools/reframe-video/player.js";
 import {
@@ -1029,6 +1030,32 @@ test("a damaged frame is stepped over, unless too much would stand still", async
   input.dispose();
 });
 
+const interruptDecoder = time => {
+  if (Math.abs(time - 50 / FPS) < 0.001) throw new DOMException("Codec reclaimed due to inactivity.", "QuotaExceededError");
+};
+
+function canRetryVideo(error, source) {
+  assert.equal(error.code, "decode_failed");
+  assert.equal(error.cause.name, "QuotaExceededError");
+  const advice = drawerRecovery(error, { id: "reframe-video", noun: "video", source, videoTool: true });
+  assert.equal(advice.action, undefined, "keep the same video");
+  assert.equal(advice.stage, source === "step" ? "export" : "input_decode");
+  assert.match(advice.message, /keep this tab active/i);
+  return true;
+}
+
+test("persistent decoder interruption stops analysis without skipping to a key frame", async t => {
+  const { input, video, width, height, length } = await openVideo(await movie({ seconds: 4, sound: null }));
+  t.after(() => input.dispose());
+  const scan = () => readPass1(video, { width, height, length });
+  can.torn = interruptDecoder;
+  await assert.rejects(scan(), error => canRetryVideo(error, "file"));
+  assert.equal(open, 0);
+  can.torn = null;
+  await scan();
+  assert.equal(open, 0);
+});
+
 test("a longer video may stand still a little longer: 3 seconds or a twentieth", async () => {
   // Every frame from 10.2 to 13.8 is damaged, and the next key frame is at 14.
   can.torn = time => time > 10.1 && time < 13.9;
@@ -1412,6 +1439,19 @@ test("a decoder the browser takes back during the save costs nothing", async t =
   assert.equal((await media.exportReframed(await movie(), follow)).frozenSeconds, 0);
   assert.equal(made()[0].frames.length, 60);
   assert.equal(open, 0);
+});
+
+test("persistent decoder interruption discards the export and a retry saves every frame", async t => {
+  const { files, made } = studio(t), media = await fresh();
+  const file = await movie({ seconds: 4, sound: null });
+  can.torn = interruptDecoder;
+  await assert.rejects(media.exportReframed(file, follow), error => canRetryVideo(error, "step"));
+  assert.deepEqual([files.size, open], [0, 0]);
+  can.torn = null;
+  const result = await media.exportReframed(file, follow);
+  assert.deepEqual([made().at(-1).frames.length, result.frozenSeconds], [4 * FPS, 0]);
+  await media.clearSaved(result.scratch);
+  assert.deepEqual([files.size, open], [0, 0]);
 });
 
 test("a still picture is drawn again only while the camera moves", async t => {

@@ -7,7 +7,7 @@
 //   node scripts/sync-cli-shared.mjs --check  Exit nonzero if any file is missing or drifted
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./args.mjs";
@@ -77,8 +77,13 @@ export const SHARED_FILES = Object.freeze([
   ["LICENSE", "packages/tooldrawer/LICENSE"],
 ]);
 
-async function readFileOrNull(filePath) {
+async function readFileOrNull(root, relative) {
+  let filePath = root;
   try {
+    for (const part of relative.split("/")) {
+      filePath = path.join(filePath, part);
+      if ((await lstat(filePath)).isSymbolicLink()) throw new Error("Symlink in shared file path: " + relative);
+    }
     return await readFile(filePath);
   } catch (error) {
     if (error && error.code === "ENOENT") return null;
@@ -111,9 +116,8 @@ export async function syncSharedFiles({ check = false, root = REPO_ROOT, only = 
   let inSync = 0;
 
   for (const [srcRel, dstRel] of pairs) {
-    const srcPath = path.resolve(root, srcRel);
     const dstPath = path.resolve(root, dstRel);
-    const rawSrcBytes = await readFileOrNull(srcPath);
+    const rawSrcBytes = await readFileOrNull(root, srcRel);
     if (rawSrcBytes === null) {
       missingSource.push(srcRel);
       continue;
@@ -121,7 +125,7 @@ export async function syncSharedFiles({ check = false, root = REPO_ROOT, only = 
     const transform = TRANSFORMS[srcRel];
     const srcBytes = transform ? transform(rawSrcBytes) : rawSrcBytes;
 
-    const dstBytes = await readFileOrNull(dstPath);
+    const dstBytes = await readFileOrNull(root, dstRel);
     const matches = dstBytes !== null && srcBytes.equals(dstBytes);
     if (matches) {
       inSync++;

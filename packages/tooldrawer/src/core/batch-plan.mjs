@@ -205,7 +205,7 @@ function outputName(real, tools, ext) {
  * Returns [{ inputPath, steps: [{ tool, outputPath, format?, …its settings }] }] with
  * absolute paths. Each step after the first reads the outputPath of the step before it.
  */
-export async function planBatch({ inputs, steps, outputDir, format, ...settings } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
+export async function planBatch({ inputs, steps, outputDir, format, ...settings } = {}, omitted = { files: 0, folders: 0 }, previous = {}, queued) {
   const { chain, accepts } = planChain(steps, format, settings);
   const labels = chain.map((step) => step.label);
   if (!isText(outputDir)) throw inputError("outputDir must be a folder path.", "Pass the folder to save results in.");
@@ -237,12 +237,15 @@ export async function planBatch({ inputs, steps, outputDir, format, ...settings 
 
   // Compare by device and inode, so symlinks and hard links count.
   const sources = new Set();
-  for (const { inputPath } of plan) {
-    const info = await statOrNull(inputPath);
+  for (const [real, { inputPath, issue }] of found) {
+    // Snapshot the file behind the name used for this result. The supplied
+    // path may point elsewhere by the time its turn comes.
+    const info = await stat(real, { bigint: true }).catch(() => null);
     if (info) sources.add(fileId(info));
+    if (!issue && info) queued?.set(inputPath, info);
   }
   for (const { outputPath } of plan.flatMap((item) => item.steps)) {
-    const info = await statOrNull(outputPath);
+    const info = await stat(outputPath, { bigint: true }).catch(() => null);
     if (info?.isDirectory()) {
       throw inputError(`Output path is a directory: ${outputPath}`, "Move that folder or choose another output folder.", { path: outputPath });
     }

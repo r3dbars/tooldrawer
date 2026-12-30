@@ -7,7 +7,7 @@ import { createVoiceHarness } from "./voice-harness.mjs";
 
 // Use the shared stand-in page with the picker's selectors and native focus loss
 // when a render removes a button. The browser spec also exercises real Tab order.
-function picker(t) {
+function picker(t, makeDrawer = createDrawer) {
   createVoiceHarness(t, { chat: true, search: "?td_probe=audit" });
   document.body.innerHTML = '<button id="toolSwitch"></button>' + read("src/ui/drawer.html");
   const byId = document.getElementById = id => document.body.querySelector("#" + id);
@@ -15,6 +15,7 @@ function picker(t) {
   const proto = Object.getPrototypeOf(list);
   const match = proto._m;
   proto._m = function (el, selector) {
+    if (selector === "button.dr-item.kb") return el.classList.contains("dr-item") && el.classList.contains("kb");
     if (selector.startsWith("button")) selector = selector.slice(6) || "button";
     if (selector === "[data-show-all]") return !!el.dataset.showAll;
     if (selector === "[data-more-rows]") return !!el.dataset.moreRows;
@@ -44,7 +45,7 @@ function picker(t) {
     else delete globalThis.getComputedStyle;
   });
   byId("toolDrawer").style.removeProperty = () => {};
-  const drawer = createDrawer({ activeTab: "voice" }, { tick() {}, chatRow: () => ({}) });
+  const drawer = makeDrawer({ activeTab: "voice" }, { tick() {}, chatRow: () => ({}) });
   drawer.setupDrawer();
   drawer.openDrawer(byId("toolSwitch"));
   const rows = () => list.querySelectorAll("button.dr-item[data-tool]");
@@ -52,7 +53,11 @@ function picker(t) {
     target.focus();
     byId("toolDrawer").dispatchEvent({ type: "click", target });
   };
-  const key = (target, key) => events.dispatchEvent({ type: "keydown", target, key, preventDefault() {}, stopPropagation() {} });
+  const key = (target, key, options) => {
+    let prevented = false;
+    events.dispatchEvent({ type: "keydown", target, key, ...options, preventDefault() { prevented = true; }, stopPropagation() {} });
+    return prevented;
+  };
   return { rows, list, cats, search, click, key, refresh: drawer.renderDrawerList };
 }
 
@@ -86,6 +91,24 @@ test("arrows in search move the single Tab stop and Escape returns to the switch
   }
   key(search, "Escape");
   assert.equal(document.activeElement.id, "toolSwitch");
+});
+
+test("Shift with navigation keys in website search cannot select a tool after a miss", async t => {
+  globalThis.__SITE_BUILD__ = true;
+  t.after(() => { delete globalThis.__SITE_BUILD__; });
+  const site = await import("../src/ui/drawer.js?site");
+  const { rows, search, key } = picker(t, site.createDrawer);
+  search.focus();
+  search.value = "interview-take-2.wav";
+  search.dispatchEvent({ type: "input" });
+  const selected = () => rows().find(row => row.classList.contains("kb"));
+  assert.ok(!selected());
+  for (const move of ["ArrowUp", "ArrowDown", "PageUp", "PageDown"]) {
+    assert.equal(key(search, move, { shiftKey: true }), false, move);
+    assert.ok(!selected());
+  }
+  assert.equal(key(search, "ArrowDown"), true);
+  assert.equal(selected()?.dataset.tool, "voice");
 });
 
 test("Show other tools puts focus on the first newly revealed button", t => {
@@ -130,4 +153,37 @@ test("category counts distinguish matches from tools and Show in All focuses the
   click(list.querySelector(".dr-more-inline"));
   assert.equal(document.activeElement.dataset.tool, "clean-audio");
   assert.equal(document.activeElement.tabIndex, 0);
+});
+
+test("a category miss needs an explicit choice, which survives refresh until the query changes", t => {
+  const { rows, search, cats, click, key, refresh } = picker(t);
+  search.value = "remove hiss";
+  search.dispatchEvent({ type: "input" });
+  const images = cats.children.find(c => c.dataset.cat === "images");
+  click(images);
+  search.focus();
+  const opened = [];
+  for (const row of rows()) row.addEventListener("click", () => opened.push(row.dataset.tool));
+  refresh();
+  key(search, "Enter");
+  assert.deepEqual(opened, []);
+
+  key(search, "ArrowDown");
+  refresh();
+  assert.ok(document.activeElement === search);
+  key(search, "Enter");
+  assert.deepEqual(opened, [rows()[0].dataset.tool]);
+
+  search.value = "remove hiss ";
+  search.dispatchEvent({ type: "input" });
+  key(search, "Enter");
+  assert.equal(opened.length, 1);
+  const clear = document.getElementById("drawerClear");
+  clear.focus();
+  clear.click();
+  assert.ok(document.activeElement === search);
+  assert.equal(search.value, "");
+  assert.equal(clear.hidden, true);
+  assert.equal(images.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(rows().filter(row => row.tabIndex === 0), [rows()[0]]);
 });

@@ -2,6 +2,7 @@ import { markReported } from "../telemetry/reported.js";
 import { outcome, control, firstValue } from "../ui/metrics.js";
 import { legacyCopy } from "../ui/legacy-copy.js";
 import { reportHostError } from "../ui/host-error.js";
+import { showBeside } from "../ui/components/beside.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -31,12 +32,7 @@ export function button(label, fn, primary = false) {
   node.onclick = fn;
   return node;
 }
-// A fast failure can finish before the browser blurs an inert control.
-// Leave a new choice and a background chat panel alone.
-export function focusIfLost(target, previous, options) {
-  const active = document.activeElement;
-  if (target && (active === document.body || previous && active === previous) && document.hasFocus()) target.focus(options);
-}
+export { focusIfLost } from "../ui/focus.js";
 // Done with a text field. A finger's keyboard should close. A real one keeps its place.
 export function leaveField(field) {
   if (globalThis.matchMedia?.("(pointer: coarse)").matches) field.blur();
@@ -69,7 +65,7 @@ export function editGuard(id) {
       if (dialog.returnValue === "discard") go();
     }, { once: true });
     document.body.append(dialog);
-    dialog.showModal();
+    showBeside(dialog);
   };
 }
 
@@ -129,7 +125,7 @@ export function editor(text, label) {
   return area;
 }
 let hostSave, noticeTimer, saveKey;
-const justSaved = new Set();
+const justSaved = new Map();
 // Safari leaves focus where it was when a button is clicked, so remember the Save key itself.
 if (typeof __SITE_BUILD__ !== "undefined") {
   const anew = () => justSaved.clear();
@@ -228,8 +224,11 @@ export function save(blob, name, key = saveKey) {
   a.remove();
   revokeAfterDownload(a.href);
   if (typeof __SITE_BUILD__ !== "undefined") {
-    justSaved.add(key);
-    setTimeout(() => justSaved.delete(key), 2000);
+    const attempt = {};
+    justSaved.set(key, attempt);
+    setTimeout(() => {
+      if (justSaved.get(key) === attempt) justSaved.delete(key);
+    }, 2000);
   }
   report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
   return showSave(true, key);

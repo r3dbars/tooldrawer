@@ -17,7 +17,12 @@ function fontAsset(name) {
 export const inter = fontAsset("inter"), interDisplay = fontAsset("inter-display");
 
 // Keep presentation assets in the same versioned build as the tool bundles.
-export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
+export async function siteAssets(ui, minifyCss, appBuild, outputs) {
+  const chunkOf = outputs && (file => {
+    const hit = Object.entries(outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
+    if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
+    return "/" + path.basename(hit[0]);
+  });
   const read = file => ui("atelier/" + file);
   const css = (...names) => minifyCss(names.map(name => read(name + ".css")).join("\n"));
   const craft = (...names) => minifyCss(names.map(name => ui("craft/" + name + ".css")).join("\n"));

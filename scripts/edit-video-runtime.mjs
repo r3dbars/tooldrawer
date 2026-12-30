@@ -25,7 +25,7 @@ const ORT = path.join(ROOT, "node_modules/onnxruntime-web/dist");
 export const OUT = path.join(ROOT, "public/edit-video-runtime");
 
 export const TRANSFORMERS_COMMIT = "6ba6832863ce831e0b0fd357ff93e8f92232efc8";
-export const BUNDLE_SHA256 = "c0bb5c7d2426d5f128ebf860871a9a189c498821678966ebf60480d5c068a60d";
+export const BUNDLE_SHA256 = "d60fc119cfd8e7ce026a7ee321c694e474b5290c9d65a7fb188450e0f8f7dbc9";
 const SOURCE = "https://codeload.github.com/huggingface/transformers.js/tar.gz/" + TRANSFORMERS_COMMIT;
 
 // The processor-only build, for both tools. Then the JSPI build, which Reframe Video

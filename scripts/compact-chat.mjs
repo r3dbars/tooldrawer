@@ -1,6 +1,7 @@
 // Intern repeated string constants and dot-access member names in the final
 // inline script: `a.name` becomes `a[$k]` with `$k = "name"`, which reads and
-// calls the same property with the same receiver. Private
+// calls the same property with the same receiver. Built-ins every browser has,
+// such as `document`, share one short constant the same way. Private
 // fields and serialized worker functions keep their source text. No eval,
 // external scripts or changes to the MCP wire vocabulary.
 import path from "node:path";
@@ -9,8 +10,41 @@ import { deepStrictEqual } from "node:assert";
 import { Script } from "node:vm";
 
 export const CHAT_COMPACT_OPTIONS = Object.freeze({
-  minSavings: 4, dataKeys: true, patternKeys: true, singleQuote: true, shortNames: true,
+  minSavings: 4, dataKeys: true, patternKeys: true, singleQuote: true, shortNames: true, builtIns: true,
 });
+
+// Built-in objects that exist in every browser before the script runs and are
+// never replaced afterwards. Leave out anything a host may lack or a page may
+// swap, such as `localStorage`, `fetch` and `setTimeout`.
+const BUILT_INS = new Set(["document", "navigator", "performance", "Array", "Error", "Float32Array", "Math", "Number",
+  "Object", "Promise", "String", "Uint8Array"]);
+
+// Every name the script declares or assigns, so a local variable called
+// `document` is never mistaken for the built-in.
+function boundNames(ast) {
+  const bound = new Set();
+  const bind = node => {
+    if (!node) return;
+    if (node.type === "Identifier") bound.add(node.name);
+    else if (node.type === "ObjectPattern") for (const p of node.properties) bind(p.type === "RestElement" ? p.argument : p.value);
+    else if (node.type === "ArrayPattern") node.elements.forEach(bind);
+    else if (node.type === "AssignmentPattern") bind(node.left);
+    else if (node.type === "RestElement") bind(node.argument);
+  };
+  (function walk(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type !== "string") return;
+    if (node.type === "VariableDeclarator") bind(node.id);
+    else if (/Function|Class/.test(node.type)) { bind(node.id); node.params?.forEach(bind); }
+    else if (node.type === "CatchClause") bind(node.param);
+    else if (/^Import.*Specifier$/.test(node.type)) bind(node.local);
+    else if (node.type === "AssignmentExpression" || /^For(?:In|Of)Statement$/.test(node.type)) bind(node.left);
+    else if (node.type === "UpdateExpression") bind(node.argument);
+    for (const key in node) walk(node[key]);
+  })(ast);
+  return bound;
+}
 
 // Single-block models repeat the same digest in hex and base64, and multi-block
 // models pay four bytes of JSON array punctuation per 44-char SHA-256 digest.
@@ -113,7 +147,8 @@ export function packChatWebsiteModule(chatAppOrder, drawerIds, drawersImport) {
 // Prune website-only UI and metadata from chat resources.
 export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPaths, sameEdition, focused, swapImport, swapped }) {
   const chatWebsiteCode = packChatWebsiteModule(chatAppOrder, drawerIds, path.join(root, "src/tools/drawers.js"));
-  const chatSearchPathsCode = packSearchPathsModule(searchPaths);
+  // No card opens on a task page, so exampleLanding() is always false there.
+  const chatSearchPathsCode = packSearchPathsModule(searchPaths, "() => false");
   const editionPath = path.join(root, "src/edition.js");
   return {
     name: "chat-site-prune",
@@ -129,7 +164,8 @@ export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPat
         }
       });
       build.onResolve({ filter: /^\.\.\/search-paths\.js$/ }, ({ importer }) => {
-        if (importer.replaceAll("\\", "/").endsWith("/src/ui/boot.js")) {
+        // Every importer shares this one table. A missed one would ship the full copy, link text and all.
+        if (/\/src\/(?:ui|tools)\/[^/]+\.js$/.test(importer.replaceAll("\\", "/"))) {
           swapped.add("chat search paths");
           return { path: "chat-search-paths", namespace: "chat-prune" };
         }
@@ -189,6 +225,8 @@ export function compactChat(source, options = {}) {
   const members = new Set();
   const candidates = new Map();
   const names = new Set();
+  const builtIns = new Map();
+  const bound = options.builtIns ? boundNames(ast) : undefined;
   const barePeriodSlots = new Set();
   // Slots where `id + '.'` binds cleanly without enclosing parentheses.
   const isBarePeriodSlot = (node, parent) => {
@@ -279,6 +317,13 @@ export function compactChat(source, options = {}) {
       // computed keys so no existing binding or reference can be captured.
       if (options.shortNames && !parent.computed && (parent.key === node || parent.property === node)) return;
       names.add(node.name);
+      // {document} also names a property, so it keeps its source text.
+      if (bound && BUILT_INS.has(node.name) && !bound.has(node.name) && !parent.shorthand &&
+          (parent.computed || (parent.key !== node && parent.property !== node))) {
+        let spans = builtIns.get(node.name);
+        if (!spans) builtIns.set(node.name, spans = []);
+        spans.push(node.start, node.end);
+      }
       return;
     }
     if (type === "FunctionDeclaration") {
@@ -368,9 +413,9 @@ export function compactChat(source, options = {}) {
   const available = options.shortNames ? [...POOL_LETTERS].filter(id => !names.has(id)) : [];
   const ranked = [];
   const sourceLen = source.length;
-  for (const [value, spans] of candidates) {
+  for (const [value, spans, name] of [...candidates, ...[...builtIns].map(([name, spans]) => [name, spans, name])]) {
     if (spans.length < 4) continue;
-    const literal = jsLiteral(value, options.singleQuote);
+    const literal = name ?? jsLiteral(value, options.singleQuote);
     const spanGains = [];
     for (let i = 0; i < spans.length; i += 2) {
       const start = spans[i];

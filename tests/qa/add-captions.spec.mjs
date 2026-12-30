@@ -28,6 +28,38 @@ test("@add-captions a silent video can be retried with a timed words file", asyn
   await expect(panel.getByRole("button", { name: "Save video", exact: true })).toBeEnabled();
 });
 
+test("@add-captions a long video name leaves room for result controls at 320px with large text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/add-captions");
+  await page.addStyleTag({ content: `
+    .studio .filename, .studio .filename + button, .studio .transport .cap { font-size: 28px !important }
+  ` });
+  const panel = page.locator('main[data-panel="add-captions"]');
+  const name = "fieldrecording".repeat(12) + ".mp4";
+  await panel.locator('input[type="file"]').setInputFiles([
+    { name: "words.json", mimeType: "application/json", buffer: Buffer.from('[{"text":"Hello","start":0.2,"end":1.1}]') },
+    { name, mimeType: "video/mp4", buffer: await readFile("public/examples/story.mp4") },
+  ]);
+  const save = panel.getByRole("button", { name: "Save video", exact: true });
+  const reset = panel.getByRole("button", { name: "Start over", exact: true });
+  await expect(save).toBeEnabled();
+  const filename = panel.locator(".filename");
+  await expect(filename).toHaveText(name);
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
+  expect(await filename.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth &&
+    getComputedStyle(el).textOverflow === "ellipsis")).toBe(true);
+  for (const key of [save, reset]) {
+    await expect(key).toBeVisible();
+    const box = await key.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await key.click({ trial: true });
+  }
+  await reset.click();
+  await expect(panel.getByRole("button", { name: "Try a sample" })).toBeVisible();
+});
+
 test("@add-captions timed words follow the edited video without requesting a model", async ({ page }) => {
   const requests = [];
   page.on("request", req => {

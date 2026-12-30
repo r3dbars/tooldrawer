@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_NPX, LOCAL_PACKAGE } from "../src/connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_COMMANDS, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_NPX, LOCAL_PACKAGE } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
 import { localBatch } from "../src/worker/discovery.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
@@ -297,6 +297,15 @@ exit 0
   // Both stop before the long edit starts.
   assert.deepEqual(run({ NO_VIDEO: "2" }), { status: 4, calls: [["schema", "edit-video"]], saved: false });
   assert.deepEqual(run({ SUBTITLES: "yes" }, []), { status: 4, calls: [["schema", "edit-video"]], saved: false });
+});
+
+test("copyable terminal examples start with a runnable command", async () => {
+  const direct = LOCAL_CLI_COMMANDS.find(row => row.id === "cli");
+  assert.equal(direct.cmd, LOCAL_NPX + " list --json");
+  await assertCliCommands("Direct CLI", direct.cmd);
+  for (const file of ["docs/agent-cli.md", "public/.well-known/agent-skills/tooldrawer/SKILL.md"]) {
+    assert.doesNotMatch(readFileSync(path.join(ROOT, file), "utf8"), /tooldrawer(?:@latest)? <(?:tool|command)> --json/);
+  }
 });
 
 test("every LOCAL_CLI_EXAMPLES command is accepted by the CLI", async () => {

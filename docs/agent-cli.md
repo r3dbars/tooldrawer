@@ -29,7 +29,9 @@ npx -y --ignore-scripts tooldrawer@latest cache prepare speak --voice af_heart
 npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe
 ```
 
-To stay offline, add `--offline` just after `npx` for npm and again at the end of each command for ToolDrawer. If npm reports `ENOTCACHED`, reconnect and run both preparation lines. If only the transcription model is missing, keep the WAV, prepare `transcribe` and repeat just the subtitle command.
+To check the saved models without downloading anything, repeat both lines with `--offline` just after `npx` for npm and again at the end for ToolDrawer. Use both flags for `speak` and `transcribe` too. The inventory command `npx --offline -y --ignore-scripts tooldrawer@latest cache status --json` takes no trailing `--offline` and only lists files.
+
+If npm reports `ENOTCACHED`, reconnect and run both preparation lines. If only the transcription model is missing, keep the WAV, prepare `transcribe` and repeat just the subtitle command.
 
 For example, if you already have `kite.wav` and the models, this retries the second step offline.
 
@@ -96,7 +98,7 @@ For a persistent agent such as OpenClaw, install the package on the machine that
 | Path | How it connects | Best for | Where work runs |
 | --- | --- | --- | --- |
 | **Interactive chat** | Remote connector `https://tooldrawer.app/mcp` in Claude or ChatGPT | Reviewing audio, text or image edges in an inline UI panel | Browser sandbox inside chat (files chosen in the panel never upload) |
-| **Local CLI** | `tooldrawer <command> --json` from shell / bash tools | Scripts, pipelines, CI, and agents with terminal access | Local Node.js process on your disk |
+| **Local CLI** | `tooldrawer list --json` from shell / bash tools | Scripts, pipelines, CI, and agents with terminal access | Local Node.js process on your disk |
 | **Local stdio MCP** | `tooldrawer mcp` over stdio | Claude Code, Codex CLI, Gemini CLI, Cursor calling tools directly on local files | Local Node.js process on your disk |
 | **Headless `/mcp`** | Remote Streamable HTTP `https://tooldrawer.app/mcp` without a UI host | Discovering tools (`find_tool`) and handing back a prefilled web link (`open_tool`) | Lightweight catalog lookup on `tooldrawer.app`; user opens the returned link locally |
 
@@ -666,7 +668,7 @@ npx --offline -y --ignore-scripts tooldrawer@latest upscale photo.jpg -o enlarge
 
 Cuts filler words and shortens long pauses in an English talking-head video, then saves a new MP4. The original file stays as it was. A video can be up to 30 minutes long. It finds those cuts itself. From 0.12.0 it can also [cut words you choose](#cut-words-you-choose). To click words on screen, use the [browser editor](edit-video.md). Pauses are shortened between words only. Time before the first word and after the last stays in, and `held` does not count it.
 
-Use desktop Google Chrome on macOS or Windows with H.264 and AAC encoding. Chrome on Linux may lack AAC encoding. The editor re-encodes the video and may shrink large frames or convert HDR to standard color. The command runs it in the background and opens no window. Without Chrome it exits `4`.
+Use desktop Google Chrome on macOS or Windows with H.264 and AAC encoding. Chrome on Linux may lack AAC encoding. The editor re-encodes the video and may shrink large frames or convert HDR to standard color. The command runs it in the background and opens no window. For supported clips up to five minutes, [FFmpeg and ffprobe](#video-in-restricted-terminals) can handle the edit without Chrome.
 
 Prepare the models before an agent's first call, because many clients stop waiting before a download that size ends:
 
@@ -674,7 +676,7 @@ Prepare the models before an agent's first call, because many clients stop waiti
 npx -y tooldrawer cache prepare edit-video
 ```
 
-It checks Chrome before downloading about 580 MB of models. Add `--skip-check` only to prepare files for a different computer.
+Before downloading about 580 MB of models, the CLI checks for a supported video encoder. If FFmpeg with libx264 and AAC and ffprobe are available, the default check can skip Chrome. Add `--skip-check` only to prepare files for a different computer.
 
 <a id="edit-video-from-a-source-checkout"></a>
 

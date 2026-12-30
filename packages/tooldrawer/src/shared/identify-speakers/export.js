@@ -92,6 +92,8 @@ function sanitizePlainLine(value, fallback = "") {
   return clean || fallback;
 }
 
+let graphemes;
+
 export function wrapSubtitleLines(text, maxLine = CAPTION_MAX_LINE) {
   if (!Number.isInteger(maxLine) || maxLine < 1) throw new RangeError("Expected a positive line length.");
   const raw = String(text ?? "").replace(/\s+/g, " ").trim();
@@ -104,18 +106,21 @@ export function wrapSubtitleLines(text, maxLine = CAPTION_MAX_LINE) {
     if (w.length > maxLine) {
       if (cur) lines.push(cur);
       cur = "";
-      // Keep combining marks and joined emoji with their base characters.
-      let chunk = "";
-      for (const { segment } of new Intl.Segmenter().segment(w)) {
-        if (chunk && chunk.length + segment.length > maxLine) {
-          lines.push(chunk);
-          chunk = "";
+      // Keep an oversized grapheme intact, even on a one-character line.
+      // Older browsers can still keep combining marks with their base.
+      const parts = Intl.Segmenter
+        ? (graphemes ??= new Intl.Segmenter()).segment(w)
+        : w.matchAll(/.\p{M}*/gu);
+      w = "";
+      for (const part of parts) {
+        const unit = part.segment ?? part[0];
+        if (w && w.length + unit.length > maxLine) {
+          lines.push(w);
+          w = "";
         }
-        chunk += segment;
+        w += unit;
       }
-      w = chunk;
     }
-    if (!w) continue;
     const next = cur ? `${cur} ${w}` : w;
     if (cur && next.length > maxLine) {
       lines.push(cur);

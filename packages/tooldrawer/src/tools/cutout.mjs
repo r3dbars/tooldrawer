@@ -6,7 +6,7 @@ import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
-import { openStillRgba } from "../core/still-image.mjs";
+import { enlargeRgba, openStillRgba } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { cutoutHoles, fillHoles, secondInput, secondMask } from "../shared/cutout-holes.js";
 
@@ -469,10 +469,11 @@ export async function cutout({
     if (needsCrop) {
       subjectPipe = subjectPipe.extract(cropBox);
     }
-    const { data: resizedData, info: resizedInfo } = await subjectPipe
-      .resize(innerSize, innerSize, { fit: "inside" })
-      .raw()
-      .toBuffer({ resolveWithObject: true });
+    const subject = cropBox ?? { width, height };
+    const scale = innerSize / Math.max(subject.width, subject.height);
+    const { data: resizedData, info: resizedInfo } = scale > 1
+      ? await enlargeRgba(subjectPipe, subject, Math.round(subject.width * scale), Math.round(subject.height * scale))
+      : await subjectPipe.resize(innerSize, innerSize, { fit: "inside" }).raw().toBuffer({ resolveWithObject: true });
     signal?.throwIfAborted();
 
     const left = Math.floor((squareSize - resizedInfo.width) / 2);

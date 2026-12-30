@@ -2363,6 +2363,14 @@ export function createVoiceTool({
   // ---------- Quick-try samples ----------
   const undoSample = $("#v-undoSample");
   let sampleDraft = null, hasTypedText = false;
+  let restoredSelection = null;
+
+  function saveDraft() {
+    return {
+      text: curText, voice: curVoice,
+      selection: restoredSelection ?? [editor.selectionStart, editor.selectionEnd, editor.selectionDirection],
+    };
+  }
 
   function clearSampleDraft() {
     sampleDraft = null;
@@ -2377,6 +2385,7 @@ export function createVoiceTool({
     if (isEditing) exitEdit();
     setVoiceUI(sampleDraft.voice);
     curText = editor.value = sampleDraft.text;
+    restoredSelection = sampleDraft.selection;
     hasTypedText = true;
     clearSampleDraft();
     invalidateTake();
@@ -2388,15 +2397,16 @@ export function createVoiceTool({
     locallyEdited = true;
     unlink();
     if (isEditing) exitEdit();
-    const text = curText, voice = curVoice;
+    const text = curText;
     if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
-      sampleDraft = { text, voice };
+      sampleDraft = saveDraft();
       setAttr(undoSample, "aria-label", "Undo sample");
       undoSample.hidden = false;
     }
     const v = voices.find((x) => x.id === sample.voice);
     if (v && v !== curVoice) setVoiceUI(v);
     hasTypedText = false;
+    restoredSelection = null;
     curText = sample.text;
     editor.value = sample.text;
     invalidateTake(true, true);
@@ -2649,11 +2659,14 @@ export function createVoiceTool({
     editor.hidden = false;
     autosize();
     editor.focus();
-    if (editor.value === DEFAULT_TEXT) editor.select();
+    // An explicit sentence jump takes precedence over the restored draft position.
+    if (restoredSelection && (index == null || index < 0)) editor.setSelectionRange(...restoredSelection);
+    else if (editor.value === DEFAULT_TEXT) editor.select();
     else {
       editor.setSelectionRange(editor.value.length, editor.value.length);
       wordHelp?.land(editor, curSegs, index, chat);
     }
+    restoredSelection = null;
     editBtn.textContent = "Done";
     appEl.classList.add("editing");
   }
@@ -3019,10 +3032,11 @@ export function createVoiceTool({
         if (narratorChosen) args = { text: args.text };
       }
       const draft = host && hasTypedText && curText.trim() && args?.text?.trim() && curText !== args.text.trim()
-        ? { text: curText, voice: curVoice } : null;
+        ? saveDraft() : null;
       let changed = false;
       if (typeof args?.text === "string" && args.text.trim()) {
         hasTypedText = false;
+        restoredSelection = null;
         curText = args.text.trim();
         chatDraft = host ? curText : undefined;
         editor.value = curText;

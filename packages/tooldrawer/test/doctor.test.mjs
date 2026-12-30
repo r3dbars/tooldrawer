@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -268,6 +268,16 @@ describe("doctor checks", () => {
     const missing = await runDoctor(options({ findAsset: async () => null, fetch: fakeFetch({ mirror: 503 }) }));
     assert.equal(missing.checks.network.status, "fail");
     assert.equal(missing.exitCode, EXIT_CODES.NETWORK);
+  });
+
+  it("loading the upscaler leaves the site's model list unchanged", async () => {
+    const site = JSON.parse(await readFile(new URL("../src/shared/model-files.json", import.meta.url), "utf8"));
+    const body = statusBody({ manifest_sha: manifestDigest(site),
+      models: Object.entries(modelRows(site)).map(([id, row]) => ({ id, ...row })) });
+    const report = await runDoctor(options({ fetch: fakeFetch({ body }) }));
+    assert.equal(report.checks.site.manifest_match, true);
+    assert.deepEqual(report.checks.site.mismatches, []);
+    assert.equal(report.tools.find(t => t.tool === "upscale").status, "ready");
   });
 
   it("a site pinning other models is a warning that names them", async () => {

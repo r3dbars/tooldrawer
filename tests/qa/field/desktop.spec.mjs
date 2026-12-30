@@ -122,3 +122,50 @@ test("@desktop @keyboard @voice a voice reached by keyboard stays clear of the P
     }, String(i)).toBe(true);
   }
 });
+
+for (const [width, height] of [[951, 555], [960, 600]]) {
+  test(`@desktop @voice mouse can reach the open voice picker and playback at ${width}x${height}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/voice");
+    const main = page.locator('main[data-panel="voice"]');
+    await main.locator("#v-editBtn").click();
+    await main.locator("#v-editor").fill("Read the note by the window.");
+    await main.locator("#v-editor").press("Escape");
+    await main.locator(".voices summary").click();
+    await expect(main.locator(".voices")).toHaveJSProperty("open", true);
+    await page.evaluate(() => document.fonts.ready);
+    await main.locator(".voices").evaluate(el => Promise.all(
+      el.getAnimations({ subtree: true }).filter(a => "transitionProperty" in a).map(a => a.finished.catch(() => {}))
+    ));
+    const list = main.locator("#v-keys");
+    const count = await list.locator(".voice-row button").count();
+    expect(count).toBeGreaterThan(0);
+    const reached = new Set();
+    for (const fraction of [0, 0.5, 1]) {
+      const result = await main.evaluate(async (panel, fraction) => {
+        const list = panel.querySelector("#v-keys");
+        window.scrollTo(0, 0);
+        list.scrollTop = Math.floor((list.scrollHeight - list.clientHeight) * fraction);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const clip = list.getBoundingClientRect();
+        const keys = [...list.querySelectorAll(".voice-row button")];
+        const hits = [], misses = [];
+        for (const key of [...keys, ...panel.querySelectorAll(".transport button, .voices summary, #v-editBtn, #v-examples")]) {
+          const box = key.getBoundingClientRect();
+          const x = box.x + box.width / 2, y = box.y + box.height / 2;
+          // Rows outside the list's scroll window must be reached at another position.
+          if (list.contains(key) && (y < clip.top || y >= clip.bottom)) continue;
+          if (!box.width || !box.height || !key.contains(document.elementFromPoint(x, y))) {
+            misses.push(key.id || key.getAttribute("aria-label") || key.tagName);
+          } else if (list.contains(key)) hits.push(keys.indexOf(key));
+        }
+        return { hits, misses, gap: panel.querySelector(".transport").getBoundingClientRect().top - clip.bottom };
+      }, fraction);
+      await info.attach("picker-" + fraction + ".png", { body: await page.screenshot(), contentType: "image/png" });
+      expect.soft(result.gap, "playback clears the whole list").toBeGreaterThanOrEqual(0);
+      expect.soft(result.misses, "scroll fraction " + fraction).toEqual([]);
+      for (const index of result.hits) reached.add(index);
+    }
+    expect(reached.size, "every voice and preview button").toBe(count);
+  });
+}

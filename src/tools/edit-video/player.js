@@ -207,7 +207,7 @@ export function createPlayer(videos, { onTime = () => {}, onState = () => {}, on
       now().currentTime = Math.max(0, source);
       tell();
     },
-    seekEdited: edited => api.seek(toSource(kept, edited) + 0.001),
+    seekEdited: edited => api.seek(toSource(kept, edited)),
     speed(value) {
       rate = value;
       videos.forEach(video => { video.playbackRate = value; });

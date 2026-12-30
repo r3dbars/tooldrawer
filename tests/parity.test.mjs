@@ -136,6 +136,27 @@ test("compare: identical audio matches, a changed sample does not, a missing sur
   assert.ok(records.every(r => GATES.find(g => g.id === "parity").checks.some(p => p.endsWith("*") ? r.check.startsWith(p.slice(0, -1)) : r.check === p)));
 });
 
+test("the mono recording has its own sound limit, and no other limit moved", async () => {
+  const id = "clean-audio+second", surfaces = ["web", "panel", "cli", "local-mcp"], across = ["web:cli", "web:local-mcp", "panel:cli", "panel:local-mcp"];
+  assert.deepEqual(TOLERANCES[id], { duration_diff_ms: 0.021, pcm_mae: 3.5e-5 });
+  assert.deepEqual(TOLERANCES["clean-audio"], { pcm_mae: 1.9e-5 });
+  for (const pair of across) assert.equal(limitFor("clean-audio", pair, "duration_diff_ms"), 0, pair);
+  for (const pair of SAME_RUNTIME) for (const field of ["pcm_mae", "duration_diff_ms"]) assert.equal(limitFor(id, pair, field), 0, pair + " " + field);
+  // 100,000 samples that are `levels` 16-bit steps from silence in all: 114,688 is a mean of exactly 3.5e-5.
+  const wav = (levels, n = 100_000) => wavBytes(Float32Array.from({ length: n }, (_, i) => (Math.floor(levels / 100_000) + (i < levels % 100_000)) / 32768), 48000);
+  const run = async (c, page, command) => Object.fromEntries((await compareCase({ ...c, surfaces }, results({ "web.wav": wav(0), "panel.wav": page, "cli.wav": command, "local-mcp.wav": command }))).pairs.map(p => [p.pair, p]));
+  const second = SECOND_CASES["clean-audio"], at = await run(second, wav(0), wav(114_688)), over = await run(second, wav(0), wav(114_689));
+  for (const pair of across) {
+    assert.equal(at[pair].fields.pcm_mae, 3.5e-5);
+    assert.equal(at[pair].match, 1, pair);
+    assert.deepEqual(over[pair].failing, ["pcm_mae"], pair);
+  }
+  assert.deepEqual((await run(second, wav(1), wav(0)))["web:panel"].failing, ["pcm_mae"], "one step in one sample fails on the same runtime");
+  assert.deepEqual((await run(PARITY_CASES["clean-audio"], wav(0), wav(114_688)))["web:cli"].failing, ["pcm_mae"], "the first case keeps its tighter limit");
+  assert.equal((await run(second, wav(0), wav(0, 100_001)))["web:cli"].match, 1, "one sample longer");
+  assert.deepEqual((await run(second, wav(0), wav(0, 100_002)))["web:cli"].failing, ["duration_diff_ms"], "two samples longer");
+});
+
 test("compare: text is exact after trimming, with word and character errors", async () => {
   const c = { tool: "transcribe", surfaces: ["web", "cli"] };
   const ok = await compareCase(c, results({ "web.txt": "Send it to [redacted].\n", "cli.txt": "Send it to [redacted]." }));

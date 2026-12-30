@@ -77,6 +77,7 @@ export const needs = {
   "add-captions": {
     open: async (ctx, files) => (await import("./edit-video/captions.js")).runCaptions(ctx, files),
     supported: canEditVideo, verb: "edit", again: "Transcribe again", leftovers: editedVideos,
+    beside: f => /\.json$/i.test(f.name) || f.type === "application/json",
   },
   "reframe-video": {
     open: async (ctx, files) => (await import("./reframe-video.js")).runReframe(ctx, files),
@@ -89,7 +90,7 @@ export const needs = {
   },
   "identify-speakers": {
     open: async (ctx, files) => (await import("./identify-speakers.js")).runIdentifySpeakers(ctx, files),
-    beside: /\.(json|srt|vtt)$/i, again: "Identify again",
+    beside: f => /\.(json|srt|vtt)$/i.test(f.name), again: "Identify again",
   },
   "remove-music": {
     open: async (ctx, files) => (await import("./remove-music.js")).runRemoveMusic(ctx, files),
@@ -195,11 +196,13 @@ export function mountDrawer(tool, options) {
     progress = el("progress"),
     cancel = button("Cancel", () => {
       ctl("studio.cancel");
+      const before = document.activeElement;
       const step = job && job !== replacingJob && face.hidden;
       stop();
       if (step) interrupt();
       // Cancel hides itself. Keep keyboard focus on the next step.
       (retry.hidden ? (face.hidden ? resultFocus() || clear : hero) : retry).focus({preventScroll:true});
+      revealFocus(before);
     }),
     retry = button(again, null),
     clear = button("Start over", clean ? () => {
@@ -696,7 +699,7 @@ export function mountDrawer(tool, options) {
       openFiles(files, { sample, again: true, via });
     };
     inputGiven(tool.id, sample ? "sample" : via || "file", { keep: again });
-    const worked = beside && files.length > 1 ? [...files].filter(f => !beside.test(f.name)) : files;
+    const worked = beside && files.length > 1 ? [...files].filter(f => !beside(f)) : files;
     fileName.textContent = sample ? "Sample" : worked.length === 1 ? worked[0].name : files.length + " files";
     run(async (ctx) => {
       if (sample) {
@@ -744,14 +747,21 @@ export function mountDrawer(tool, options) {
   };
   sample.className = "example";
   face.append(sample);
+  function focusPicker() {
+    if (typeof __SITE_BUILD__ === "undefined" || container.hidden || job) return;
+    if (!face.hidden) focusIfLost(hero, pick);
+    else if (!retry.hidden && retry.onclick === choose) focusIfLost(retry, pick);
+  }
   pick.oncancel = () => {
     metric("action_taken", "picker_cancel", {tool:tool.id});
     clearTimeout(pickerTimer);
     if (notice.querySelector("a")) warn();
+    focusPicker();
   };
   pick.onchange = () => {
     clearTimeout(pickerTimer);
-    if (!container.hidden && pick.files?.length) acceptFiles([...pick.files]);
+    if (!pick.files?.length) focusPicker();
+    else if (!container.hidden) acceptFiles([...pick.files]);
     pick.value = "";
   };
   const hasFiles = (e) =>

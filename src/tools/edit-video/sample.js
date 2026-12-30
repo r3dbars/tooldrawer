@@ -173,6 +173,15 @@ export function samplePieces(marks) {
 const samples = new WeakMap();
 export const sampleTimings = file => samples.get(file);
 
+// Count in PCM samples so the last picture covers even a partial frame.
+// The caption portrait is still, so hold it for up to a second at a time.
+export function* sampleFrames(samples, captions) {
+  const step = captions ? RATE : RATE / FPS;
+  for (let at = 0; at < samples; at += step) {
+    yield [at / RATE, Math.min(step, samples - at) / RATE];
+  }
+}
+
 export async function sampleVideo(ctx, captions = false) {
   const { signal } = ctx;
   const [media, bytes, image] = await Promise.all([
@@ -217,19 +226,15 @@ export async function sampleVideo(ctx, captions = false) {
     output.addVideoTrack(video, { frameRate: FPS });
     output.addAudioTrack(audio);
     await output.start();
-    const frames = Math.floor(length * FPS);
-    // The portrait is a still. Hold it for a second at a time while the
-    // preview and the export paint captions on their own clocks.
-    const step = captions ? FPS : 1;
     if (captions) g.drawImage(picture, 216, 0, 619, 1100, 0, 0, size.width, size.height);
     await Promise.all([
       audio.add(sound).then(() => audio.close()),
       (async () => {
-        for (let i = 0; i < frames; i += step) {
+        for (const [time, duration] of sampleFrames(pcm.length, captions)) {
           signal.throwIfAborted();
-          if (!captions) draw(g, picture, pcm, i / FPS, length);
-          await video.add(i / FPS, Math.min(step, frames - i) / FPS);
-          if (i % FPS === 0) ctx.status("Opening sample…", i / frames);
+          if (!captions) draw(g, picture, pcm, time, length);
+          await video.add(time, duration);
+          if (Number.isInteger(time)) ctx.status("Opening sample…", time / length);
         }
         video.close();
       })(),

@@ -33,6 +33,7 @@ test("a second press on Save right after its download started saves nothing", as
 
   click(saveKey); click(saveKey);
   assert.equal(files, 1, "a double press");
+  t.mock.timers.tick(1900);
   click(play); click(play);
   assert.equal(plays, 2, "other buttons take every press");
   click(saveKey);
@@ -40,7 +41,10 @@ test("a second press on Save right after its download started saves nothing", as
   for (const fn of heard.input) fn({});
   click(saveKey);
   assert.equal(files, 3, "after a field changed");
-  t.mock.timers.tick(2000);
+  t.mock.timers.tick(101);
+  click(saveKey);
+  assert.equal(files, 3, "an older timer cannot unlock the replacement save");
+  t.mock.timers.tick(1899);
   click(saveKey);
   assert.equal(files, 4, "a moment later, a second copy");
   // A long save can end while another button was pressed last.

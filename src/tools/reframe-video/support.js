@@ -4,7 +4,10 @@ import { MAX_VIDEO_MINUTES } from "../limits.js";
 // out on purpose: a silent video needs no sound codec, and AAC is copied as it is.
 // openVideo() settles the real answer for each file.
 const NEEDS = ["VideoDecoder", "VideoEncoder", "OffscreenCanvas"];
-export const canReframeVideo = (scope = globalThis) => NEEDS.every(name => typeof scope[name] === "function");
+export function canReframeVideo(scope = globalThis) {
+  try { return NEEDS.every(name => typeof scope[name] === "function"); }
+  catch { return false; }
+}
 export const MAX_REFRAME_MINUTES = MAX_VIDEO_MINUTES;
 // As VIDEO_FOLDER in ../edit-video/support.js.
 export const REFRAME_FOLDER = "reframed-videos";

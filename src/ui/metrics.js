@@ -6,7 +6,7 @@ import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_CODES, ERROR_NAMES, FALLBACK_REASONS,
   ACTIVE_RUN_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
 import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
 import { reportableTool, validRunFields } from "../telemetry/run-schema.js";
@@ -601,6 +601,14 @@ function enable(on, resume = false) {
   }
 }
 
+// A name or filename stem can also look like a lowercase label.
+function reportableValue(k, v) {
+  if (k === "err_name") return ERROR_NAME_SET.has(v);
+  if (k === "err_code") return ERROR_CODES.includes(v);
+  if (k === "err_site") return ERROR_SITES.includes(v);
+  return typeof v === "boolean" || Number.isFinite(v) || (typeof v === "string" && label.test(v));
+}
+
 export function metric(event, action, data = {}) {
   if (typeof event !== "string" || typeof action !== "string") return;
   if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
@@ -642,12 +650,8 @@ function send(event, action, data) {
       // fixed label, so a stray name, path or sentence is dropped here too.
       if (!basicEvent(event, action)) return false;
       const fields = { basic: true, elapsed_ms };
-      // Error names are fixed constructor names (TypeError, NetworkError), so
-      // they are checked against ERROR_NAMES instead of the lowercase label rule.
       const keep = (k, v) => {
-        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" &&
-            (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
-          fields[k] = v;
+        if (reportableValue(k, v)) fields[k] = v;
       };
       for (const k of BASIC_DATA) keep(k, data[k]);
       // How the visit arrived: website page_viewed only, closed lists only.
@@ -679,9 +683,7 @@ function send(event, action, data) {
       const fields = {};
       for (const [k, v] of Object.entries({ ...device, ...data })) {
         if (!fieldName.test(k) || k === "err_msg") continue;
-        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" &&
-            (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
-          fields[k] = v;
+        if (reportableValue(k, v)) fields[k] = v;
       }
       data = { ...fields, elapsed_ms };
     }
@@ -1106,7 +1108,11 @@ export function hostClosing() {
 
 // A page restored from the back-forward cache keeps running its runs.
 function reopenRuns() {
-  if (!panel) for (const [id, r] of live) markers.note(id, r.run, { closed: false });
+  if (!panel) for (const [id, r] of live) {
+    if (r.resumeMarker) r.resumeMarker();
+    else markers.note(id, r.run, { closed: false });
+    r.resumeMarker = undefined;
+  }
 }
 
 // On load, report runs from this visit that this tab left unfinished and
@@ -1256,7 +1262,7 @@ export function startMetrics(page, embedded = false) {
     flushLifecycle(() => {
       if (e.persisted) {
         // Suppress interruption recovery on another page while this one is cached.
-        if (!panel) for (const [id, r] of live) markers.note(id, r.run, { closed: true });
+        if (!panel) for (const [id, r] of live) r.resumeMarker = markers.suspend(id, r.run);
         return;
       }
       markRuns("run_closed");

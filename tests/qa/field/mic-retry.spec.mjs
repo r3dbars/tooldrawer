@@ -125,7 +125,11 @@ test("@mic standalone iPhone denied microphone keeps browser guidance and allows
       window.micCalls++;
       if (window.micCalls === 1) throw new DOMException("Denied", "NotAllowedError");
       window.source = new AudioContext().createMediaStreamDestination();
-      return window.source.stream;
+      const { stream } = window.source;
+      stream.addTrack(stream.getAudioTracks()[0].clone());
+      // Retain the granted tracks even if the panel removes them from the stream.
+      window.grantedTracks = stream.getTracks();
+      return stream;
     };
     window.MediaRecorder = class {
       start() { this.state = "recording"; }
@@ -135,12 +139,17 @@ test("@mic standalone iPhone denied microphone keeps browser guidance and allows
   const record = page.locator("#tx-recBtn");
   await record.click();
   await expect(page.locator("#tx-err")).toHaveText("Microphone access blocked. Allow it in your app or browser, or choose a file.");
+  await expect(page.locator("#tx-pickBtn")).toBeEnabled();
   expect(await page.evaluate(() => window.captureClicks)).toBe(0);
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording");
+  await expect(page.locator("#tx-err")).toBeHidden();
+  const trackStates = () => page.evaluate(() => window.grantedTracks.map(track => track.readyState));
+  expect(await trackStates()).toEqual(["live", "live"]);
   expect(await page.evaluate(() => ({ micCalls: window.micCalls, captureClicks: window.captureClicks }))).toEqual({ micCalls: 2, captureClicks: 0 });
   await page.locator("#tx-cancel").click();
   await expect(record).toHaveAccessibleName("Start recording");
+  expect(await trackStates()).toEqual(["ended", "ended"]);
 });
 
 test("@transcribe @error Retry is offered for a file or the sample only when the file was not the problem", async ({ page, context }) => {

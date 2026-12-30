@@ -656,8 +656,9 @@ async function runBuild({ force = false } = {}) {
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
+    // Every page with this theme has its class on the body, so as an ancestor `:root` matches the same elements at the same strength.
     const theme = minifyCss(["apps", "picker", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
-      .replace(/\.standalone(?![\w-])/g, ".td-theme");
+      .replace(/(^|[{},])\.standalone(?= )/g, "$1:root").replace(/\.standalone(?![\w-])/g, ".td-theme");
     // A chat app shows the panel at its own address, which has no /fonts folder.
     const panelCss = patch(css, "src/ui/template.html", "url(" + inter.url, "url(https://tooldrawer.app" + inter.url) + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
@@ -831,14 +832,9 @@ async function runBuild({ force = false } = {}) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
-    const js = patch(compactChat(outMap.get("tools"), "module"), "the website bundle", "__GUIDE_VERSION__", guideVersion);
+    const js = patch(outMap.get("tools"), /* no compactChat: it makes the compressed download larger */ "the website bundle", "__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const chunkOf = file => {
-      const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
-      if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
-      return "/" + path.basename(hit[0]);
-    };
-    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
+    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, site.metafile.outputs);
     const siteCss = css + minifyCss(ui("add-modal.css") + ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the

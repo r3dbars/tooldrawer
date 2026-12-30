@@ -158,7 +158,7 @@ export async function dropDamaged(models, name) {
   let dropped = false;
   try {
     const cache = await caches.open("transformers-cache");
-    const check = async (url, sha, wanted = () => sha) => {
+    const inspect = async (url, sha, wanted = () => sha) => {
       const damaged = async () => {
         const hit = await cache.match(url);
         if (!hit) return false;
@@ -187,6 +187,8 @@ export async function dropDamaged(models, name) {
       // Cache Storage can still work when access to Web Locks is denied.
       await remove();
     };
+    // An unreadable entry is not proof of damage. Leave it and check the rest.
+    const check = (...args) => inspect(...args).catch(() => {});
     for (const path in files) {
       const file = files[path];
       await check("https://huggingface.co/" + (repo || "onnx-community/" + name) + "/resolve/main/" + path,

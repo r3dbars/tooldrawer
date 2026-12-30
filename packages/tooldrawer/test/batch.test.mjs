@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -511,7 +511,7 @@ describe("files that are already there", () => {
     assert.deepEqual([calls.length, intruder.calls.length], [2, 0]);
   });
 
-  it("recovers from a 0-byte or truncated lock file left by an interrupted process", async (t) => {
+  it("recovers from a 0-byte or truncated lock file left by an interrupted process", { timeout: 3000 }, async (t) => {
     const box = await sandbox(t);
     const plan = { inputs: await makeClips(box, 2), steps: ["clean-audio"], outputDir: box.outputDir };
     await mkdir(box.outputDir, { recursive: true });
@@ -520,6 +520,8 @@ describe("files that are already there", () => {
     assertCounts(await runBatch({ ...plan, execute: first.execute }), { total: 2, succeeded: 2, failed: 0, skipped: 0 });
 
     await writeFile(path.join(box.outputDir, ".tooldrawer-batch.lock"), '{"token":');
+    const future = new Date(Date.now() + 5000);
+    await utimes(path.join(box.outputDir, ".tooldrawer-batch.lock"), future, future);
     const second = fakeExecutor();
     assertCounts(await runBatch({ ...plan, execute: second.execute }), { total: 2, succeeded: 2, failed: 0, skipped: 2 });
     assert.equal(second.calls.length, 0);
@@ -576,5 +578,56 @@ describe("a plan that cannot work", () => {
       await assert.rejects(runBatch({ inputs: await makeClips(box, 2), steps: ["transcribe"], outputDir: box.outputDir, execute, ...change }), { code: "invalid_input" });
       assert.equal(calls.length, 0);
     });
+  }
+});
+
+for (const linked of [false, true]) {
+  it("rejects a queued input " + (linked ? "redirected" : "replaced") + " before its turn", { skip: linked && process.platform === "win32" }, async t => {
+    const box = await sandbox(t);
+    const inputs = await makeClips(box, 2);
+    const other = await put(box.at("new.wav"), "replacement");
+    if (linked) {
+      await symlink(inputs[1], box.at("alias.wav"));
+      inputs[1] = box.at("alias.wav");
+    }
+    const plan = { inputs, steps: ["clean-audio"], outputDir: box.outputDir };
+    const first = fakeExecutor(async (_, n) => {
+      if (n !== 1) return;
+      await rm(inputs[1]);
+      if (linked) await symlink(other, inputs[1]);
+      else await put(inputs[1], "replacement");
+    });
+    const result = await runBatch({ ...plan, execute: first.execute });
+    assert.equal(result.items[1].reason, "input_changed");
+    assert.equal(first.calls.length, 1);
+    const retry = fakeExecutor();
+    const done = await runBatch({ ...plan, execute: retry.execute });
+    assert.equal(done.skipped, 1);
+    assert.deepEqual(retry.calls.map(c => c.source), ["replacement"]);
+    assert.equal(await readFile(done.items[1].outputs[0].path, "utf8"), "clean-audio<replacement>");
+  });
+}
+
+it("accepts empty silent speaker text only with explicit zero counts and preserves the warning", async t => {
+  const box = await sandbox(t);
+  const inputs = await makeClips(box, 1);
+  for (const [format, speakerCount, turnCount, valid] of [
+    ["txt", 0, 0, true], ["srt", 0, 0, true], ["vtt", 0, 0], ["json", 0, 0], ["txt", 1, 0], ["srt", 0, undefined],
+  ]) {
+    const plan = { inputs, steps: ["identify-speakers"], format, outputDir: box.at(format + speakerCount + turnCount) };
+    const result = await runBatch({ ...plan, execute: async step => {
+      await put(step.outputPath, "");
+      return { speakerCount, turnCount };
+    } });
+    if (!valid) {
+      assert.equal(result.items[0].reason, "incomplete_output");
+      continue;
+    }
+    assert.equal(result.succeeded, 1);
+    assert.equal(await readFile(result.items[0].outputs[0].path, "utf8"), "");
+    assert.match(result.warning, /No speech/);
+    const retry = await runBatch({ ...plan, execute: () => assert.fail("already saved") });
+    assert.equal(retry.skipped, 1);
+    assert.equal(retry.warning, result.warning);
   }
 });

@@ -3,7 +3,9 @@ import { decodeAudioToMono, toPcm16 } from "../src/core/audio.mjs";
 import { getCacheDir } from "../src/core/cache-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
+import { collect } from "../src/core/diagnostics.mjs";
+import { RUNTIMES } from "../src/core/model-identity.mjs";
 import { serializeError } from "../src/core/errors.mjs";
 import { OutputRecoveryError, sha256, withOutputGroup } from "../src/core/io.mjs";
 import fs, { constants, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -95,6 +97,47 @@ test("removeMusicModels lists pinned scnet.onnx metadata", async () => {
   assert.equal(models[0].file, "scnet.onnx");
   assert.equal(models[0].bytes, 42769577);
   assert.equal(models[0].sha256, "926c27fe5cf1b16913e1232ca00c94a7c318ef70dad815d48a164e0f86c8957b");
+});
+
+test("SCNet reports bundled WASM on first use and reuse, without inventing cache hits", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-music-runtime-"));
+  const previous = process.env;
+  process.env = { ...previous, TOOLDRAWER_CACHE_DIR: dir, QA_MODEL_DIR: dir };
+  t.after(async () => { process.env = previous; await rm(dir, { recursive: true, force: true }); });
+  const inputPath = join(dir, "tone.wav");
+  const tone = Float32Array.from({ length: 4096 }, (_, i) => Math.sin(i / 10) / 4);
+  await writeFile(inputPath, encodeStereoWav(tone, tone));
+  const bytes = Buffer.from("fixture");
+  const pin = { sha256: sha256(bytes), bytes: bytes.length };
+  await writeFile(join(dir, pin.sha256 + ".bin"), bytes);
+  const read = fs.readFile;
+  const mock = t.mock.method(fs, "readFile", async (file, ...args) => {
+    if (file.href?.endsWith("/remove-music-origins.json")) {
+      return JSON.stringify({ scnet: { revision: "1".repeat(40), files: { "scnet.onnx": pin } } });
+    }
+    if (file.href?.endsWith("/ort-wasm-simd-threaded.wasm")) return bytes;
+    return read(file, ...args);
+  });
+  syncBuiltinESMExports();
+  const standIn = `export const env = { wasm: {} };
+    export class Tensor { constructor(type, data) { this.data = data; } }
+    export const InferenceSession = { create: async () => ({ run: async ({ spec }) => ({ y: spec }) }) };`;
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (name.endsWith("/ort.wasm.min.mjs")) return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(standIn) };
+      return next(name, context);
+    },
+  });
+  t.after(() => { hooks.deregister(); mock.mock.restore(); syncBuiltinESMExports(); });
+  const { removeMusic } = await import("../src/tools/remove-music.mjs?runtime");
+  const run = (name, onProgress) => collect(() => removeMusic({ inputPath, outputPath: join(dir, name), offline: true, onProgress }));
+  const first = await run("first.wav"), second = await run("second.wav");
+  const failed = await run("early.wav", event => { if (event.stage === "separate") throw Error("before inference"); });
+  assert.ok(first.result && second.result && failed.error);
+  assert.deepEqual([first, second, failed].map(r => r.notes.row.runtime), [RUNTIMES.videoChecks, RUNTIMES.videoChecks, undefined]);
+  assert.match(first.notes.row.model_rev, /^scnet-/);
+  assert.equal(second.notes.row.model_rev, first.notes.row.model_rev);
+  assert.deepEqual([first, second].map(r => [r.notes.row.hits, r.notes.row.attempts]), [[1, 0], [0, 0]]);
 });
 
 test("streaming WAV writer and 48 kHz resampler match browser core bit-for-bit", async () => {

@@ -24,4 +24,5 @@ export function soundButton({ className = "", title = "", text = "", solid = fal
 <path class="waves" d="M15 9q3 3 0 6m3-9q6 6 0 12"/><path class="mute" d="m16 10 5 5m0-5-5 5"/></svg></button>`;
 }
 
-export const soundSwitch = soundButton({ text: "Sound effects", solid: true });
+// Only the build reads this. The mark lets page scripts drop it.
+export const soundSwitch = /* @__PURE__ */ soundButton({ text: "Sound effects", solid: true });

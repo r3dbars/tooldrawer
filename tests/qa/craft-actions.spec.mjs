@@ -19,6 +19,25 @@ test("@craft Actions has a full touch target on the smallest screen", async ({ p
   await expect(actions).toBeFocused();
 });
 
+test("@craft @keyboard Actions shows search focus in forced colors with reduced motion", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  await page.goto("/voice");
+  const actions = page.locator("#td-actions");
+  const menu = page.locator("#td-commands");
+  const search = menu.locator("input");
+  await actions.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(menu).toHaveCSS("animation-name", "none");
+  await expect(search).toHaveCSS("outline-style", "solid");
+  await expect(search).toHaveCSS("outline-width", "2px");
+  await page.keyboard.press("Tab");
+  await expect(menu.locator("[data-close]")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+});
+
 test("@craft actions menu opens by keyboard and Escape restores focus", async ({ page }) => {
   await page.goto("/voice");
   const menu = page.locator("#td-commands");

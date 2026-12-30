@@ -147,6 +147,34 @@ test("--check covers every tool's own pins, whatever the file is called", async 
   assert.match(io.out.at(-1), /torn\.json: /);
 });
 
+test("manifest part counts follow each blob's own 4 MiB boundaries", () => {
+  const part = Buffer.alloc(32).toString("base64");
+  const blob = (bytes, count) => ({ bytes, parts: Array(count).fill(part), sha256: "0".repeat(64) });
+  const check = file => checkManifest({ m: { revision: COMMIT, files: { f: file } } });
+  for (const [bytes, count] of [[1, 1], [BLOCK - 1, 1], [BLOCK, 1], [BLOCK + 1, 2], [2 * BLOCK, 2]]) {
+    const file = { ...blob(2 * BLOCK + 1, 3), gzip: BLOCK - 1 };
+    const compact = { ...blob(bytes, count), decoded: "1".repeat(64) };
+    assert.deepEqual(check({ ...file, compact }), []);
+    for (const wrong of [count - 1, count + 1]) {
+      const error = `parts has ${wrong} hashes, expected ${count} for ${bytes} bytes`;
+      assert.deepEqual(check(blob(bytes, wrong)), ["m f: " + error]);
+      assert.deepEqual(check({ ...file, compact: { ...compact, parts: Array(wrong).fill(part) } }), ["m f (compact): " + error]);
+    }
+  }
+});
+
+test("manifest rejects invalid sizes before computing part counts or comparing gzip", () => {
+  const file = { gzip: 1, parts: [Buffer.alloc(32).toString("base64")], sha256: "0".repeat(64) };
+  for (const gzip of [0, 1.5, "1", 2, 3]) {
+    const f = { ...file, bytes: 2, gzip };
+    assert.deepEqual(checkManifest({ m: { revision: COMMIT, files: { f } } }), ["m f: gzip must be a positive byte count smaller than bytes"]);
+  }
+  for (const bytes of [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1, { toString: null }]) {
+    const f = { ...file, bytes };
+    assert.deepEqual(checkManifest({ m: { revision: COMMIT, files: { f } } }), ["m f: bytes must be a positive integer"]);
+  }
+});
+
 test("--check fails on a broken copy", async t => {
   const { manifest } = await sandbox(t);
   const data = JSON.parse(await readFile(manifest, "utf8"));
