@@ -24,7 +24,7 @@ const noop = () => {};
 
 // ---- Telemetry. Best effort: never throws, never waits. ----
 // Fixed codes for which "check your connection" is the truthful advice.
-const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "connection_reset", "dns_failed",
+const CONNECTION = new Set(["fetch_failed", "timeout", "stalled", "connection_reset", "dns_failed",
   "tls_failed", "http_408", "http_429"]);
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
@@ -807,6 +807,7 @@ export function modelError(err, inBrowser = false, noun = "model") {
   if (inBrowser === true) {
     const press = noun === "voice" ? "press Play again." : "try again.";
     if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved " + noun + " was damaged. Reconnect, then " + press;
+    if (code === "offline") return "The " + noun + " couldn’t download. Reconnect, then " + press;
     if (CONNECTION.has(code) || code === "truncated" || code === "module_load_failed")
       return "The " + noun + " couldn’t download. Check your connection, then " + press;
     if (/^http_4/.test(code)) return "The " + noun + " couldn’t download. Try again later.";
@@ -815,6 +816,7 @@ export function modelError(err, inBrowser = false, noun = "model") {
     return "The " + noun + " stopped. Try again.";
   }
   if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved model was damaged. Reconnect and try again." + ref;
+  if (code === "offline") return "The model couldn’t download. Reconnect and try again." + ref;
   if (CONNECTION.has(code)) return connMsg("The model couldn’t download.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;

@@ -123,6 +123,21 @@ test("denied storage without cancellation reports the fallback and downloads onc
   assert.deepEqual(requests, [key]);
 });
 
+test("cancel while reopening denied storage sends no cache error", async t => {
+  const { store, requests } = fixture(t);
+  replace(t, navigator, "locks", { value: { request: (_, opts, run) => run() } });
+  const stop = new AbortController(), notes = [];
+  let opens = 0;
+  globalThis.caches.open = async () => {
+    if (++opens === 1) return store;
+    stop.abort();
+    throw new DOMException("Denied", "SecurityError");
+  };
+  await assert.rejects(modelBytes(key, hash, bytes.length, stop.signal, n => notes.push(n)), { name: "AbortError" });
+  assert.deepEqual(notes, []);
+  assert.deepEqual(requests, []);
+});
+
 test("decoded compact entries are left alone, not reported as corrupt", async t => {
   const { requests, saved } = fixture(t);
   const notes = [];
