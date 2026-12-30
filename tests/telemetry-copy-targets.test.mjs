@@ -324,7 +324,7 @@ test("source scan: every copyResult() call in src/tools/ (recursive) uses a sche
 
   const fmSrc = readFileSync(path.join(TOOLS_DIR, "find-moments.js"), "utf8");
   assert.doesNotMatch(fmSrc, /copyResult\([^)]*"timestamps"/, 'find-moments must use schema-valid "result" target');
-  assert.match(fmSrc, /copyResult\(chapters,\s*"result",\s*isCurrent\)/);
+  assert.match(fmSrc, /copyResult\(chapters,\s*"result",\s*undefined,\s*isCurrent\)/);
 });
 
 test("find-moments Copy timestamps (succeeded and failed) emits schema-valid target='result' and delivers to PostHog", async (t) => {

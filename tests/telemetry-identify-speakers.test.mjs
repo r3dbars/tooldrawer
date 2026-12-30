@@ -166,7 +166,7 @@ async function runThroughCollector(events) {
 
 test("source scan: identify-speakers.js uses valid control IDs, valid copy target, and never passes content to telemetry", () => {
   assert.doesNotMatch(source, /copyResult\([^)]*"speakers"/, 'copyResult must use schema-valid "result" target');
-  assert.match(source, /copyResult\(text,\s*"result",\s*isCurrent\)/);
+  assert.match(source, /copyResult\(text,\s*"result",\s*undefined,\s*isCurrent\)/);
 
   for (const [, id] of source.matchAll(/\bcontrol\(\s*"([^"]+)"/g)) {
     assert.ok(CONTROL_SET.has(id), `invalid control id: ${id}`);

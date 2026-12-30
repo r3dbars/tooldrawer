@@ -434,11 +434,11 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   const copyBtn = exportKey(copy, "Copy", async () => {
     resetCopy();
     const attempt = copyAttempt;
-    const isCurrent = () => attempt === copyAttempt && !disposed && !ctx.signal?.aborted && copyBtn.isConnected;
+    const isCurrent = () => !document.hidden && attempt === copyAttempt && !disposed && !ctx.signal?.aborted && copyBtn.isConnected;
     const text = formatSpeakersTxt(current);
     if (!text) return;
     try {
-      await copyResult(text, "result", isCurrent);
+      await copyResult(text, "result", undefined, isCurrent);
       if (!isCurrent()) return;
       showInlineNote("");
       copyBtn.classList.add("done");

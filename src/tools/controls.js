@@ -247,7 +247,7 @@ export function resetPicker(input) {
   return next;
 }
 
-export async function copyResult(text, target = "result", canFallback = () => true) {
+export async function copyResult(text, target = "result", canFallback = () => true, isCurrent = () => true) {
   const report = outcome("action_taken");
   let clipboardError;
   try {
@@ -260,6 +260,8 @@ export async function copyResult(text, target = "result", canFallback = () => tr
   } catch (err) {
     clipboardError = err;
   }
+  // A late refusal belongs to the old result, not the next active run.
+  if (!isCurrent()) throw clipboardError;
   // A chat's frame often blocks the clipboard API and still allows a copy during a tap.
   try {
     // The fallback focuses a temporary text box, even in a background frame.

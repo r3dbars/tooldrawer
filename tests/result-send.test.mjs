@@ -46,6 +46,19 @@ async function openResult(t, tool, onSendToHost) {
 for (const tool of ["find-moments", "identify-speakers"]) {
   test(`${tool} chat handoff`, async suite => {
     checkReports(suite, tool);
+    await suite.test("a hidden panel cannot copy or report a stale refusal", async t => {
+      const { copy, entries } = await openResult(t, tool);
+      const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+      const label = copy.textContent;
+      const attempt = copy.onclick();
+      document.hidden = true;
+      writes[0].reject(new DOMException("Blocked", "NotAllowedError"));
+      await attempt;
+      await settle();
+      assert.deepEqual(fallbacks, []);
+      assert.equal(copy.textContent, label);
+      assert.ok(!entries.some(e => e.action === "copy_failed" || (e.event === "error" && e.action === "output")));
+    });
     await suite.test("leaving and returning cancels Copy even when the result is unchanged", async t => {
       const { copy, drawer } = await openResult(t, tool);
       const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
