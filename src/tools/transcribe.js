@@ -751,7 +751,7 @@ export function createTranscribeTool({
       if (!source) {
         try {
           sampleCache = await caches.open(sampleBucket);
-          source = await sampleCache.match(sampleUrl);
+          if (!keptInput?.refreshSample) source = await sampleCache.match(sampleUrl);
           if (source) cacheToRepair = sampleCache;
         } catch (err) {
           // Storage is optional.
@@ -759,7 +759,7 @@ export function createTranscribeTool({
         }
         if (job !== current) return;
         if (!source) {
-          const res = await fetch(sampleUrl, { signal: current.signal });
+          const res = await fetch(sampleUrl, { signal: current.signal, cache: keptInput?.refreshSample ? "reload" : "default" });
           if (!res.ok) throw Object.assign(new Error("Sample unavailable"), { status: res.status });
           source = res;
           if (sampleCache && res.status === 200) sampleCopy = res.clone();
@@ -1071,6 +1071,7 @@ export function createTranscribeTool({
       // The check itself loaded, so the file could not be read. It may have moved.
       else if (failure === UNCHECKED) failure = unread;
       // Retry should fetch a new copy only when the saved audio itself failed.
+      if (failure && fromSample) again.refreshSample = true;
       if (failure && cacheToRepair) cacheToRepair.delete(sampleInfo.url).catch(error =>
         reportError("storage", error, { tool: toolId, err_site: "sample_cache" }));
       // Report the original error before it becomes a message. Model and

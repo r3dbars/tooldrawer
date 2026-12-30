@@ -17,13 +17,16 @@ test("retry reads fresh sample bytes after a broken cached copy and keeps the re
   let stored = new Response(Uint8Array.of(0));
   const cache = {
     match: async () => stored?.clone(),
-    delete: async () => { stored = undefined; },
+    delete: async () => false, // Cache Storage can leave the damaged entry in place.
     put: async (_, response) => { stored = response; },
   };
   stub(t, { caches: { open: async () => cache } });
   let requests = 0;
-  t.mock.method(globalThis, "fetch", async url => {
-    if (String(url).endsWith("/examples/jfk.wav")) requests++;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (String(url).endsWith("/examples/jfk.wav")) {
+      requests++;
+      if (options?.cache !== "reload") return new Response(Uint8Array.of(0));
+    }
     return new Response(new Uint8Array(64));
   });
   $("#tx-sampleBtn").click();
