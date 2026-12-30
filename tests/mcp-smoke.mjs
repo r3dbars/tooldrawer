@@ -234,6 +234,20 @@ const compare = await smokeFetch(BASE + "/compare-apps", { redirect: "manual" })
 assert(compare.status === 308 && compare.headers.get("location")?.endsWith("/install"), "/compare-apps should lead to /install");
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
+// Check the font the page actually requests, including its content hash.
+async function checkPreloadedFont(html, name) {
+  const tag = html.match(/<link [^>]*as="font"[^>]*>/)?.[0];
+  const path = tag?.match(/href="(\/static\/fonts\/[a-z-]+-[a-f0-9]{12}\.woff2)"/)?.[1];
+  assert(path && tag.includes('rel="preload"'), "Missing versioned font preload for " + name);
+  const response = await smokeFetch(BASE + path);
+  assert(response.ok && response.headers.get("content-type")?.includes("font/woff2"), "Missing " + path);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+  assert(bytes.length && path === `/static/fonts/${name}-${hash}.woff2`, "Font content mismatch for " + path);
+}
+
+await checkPreloadedFont(landing.text, "inter-display");
+
 // Guard against deploying the shell without its first-party assets.
 const seekable = [
   "/examples/speech/v1/af_heart-radio.mp3", "/examples/podcast.mp3", "/examples/original.mp3", "/examples/clean.mp3",
@@ -324,6 +338,7 @@ for (const tab of TABS) {
   assert(llmsRes.text.includes(ORIGIN + route), `/llms.txt missing ${route} URL`);
   const page = await getRoute(route);
   assert(page.status === 200, `${route} returned ${page.status}`);
+  if (tab === "voice") await checkPreloadedFont(page.text, "inter");
   assert(page.text.includes("<title>"), `${route} missing <title>`);
   assert(page.text.includes('name="description"'), `${route} missing meta description`);
   assert(page.text.includes('property="og:title"'), `${route} missing og:title`);

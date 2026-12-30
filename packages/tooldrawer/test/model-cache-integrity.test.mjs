@@ -464,7 +464,9 @@ test("recovery that lost its guard leaves both replacement locks alone", async t
   for (const path of [guard, file]) assert.equal(await readFile(path, "utf8"), "replacement");
 });
 
-test("a dangling guard cannot block cancellation or redirect cleanup", { skip: process.platform === "win32" }, async t => {
+test("a dangling guard cannot block cancellation or redirect cleanup", {
+  skip: process.platform === "win32" && "creating a file symlink requires Windows Developer Mode or elevated privileges",
+}, async t => {
   const { symlink, readlink } = await import("node:fs/promises");
   const dir = await sandbox(t), guard = join(dir, ".download-demo.reap.lock");
   const stop = new AbortController();
