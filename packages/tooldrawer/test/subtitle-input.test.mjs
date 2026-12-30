@@ -152,3 +152,14 @@ test("BOM, CRLF, missing trailing newline, and comma or dot milliseconds still p
   const blank = "1\n00:00:00,000 --> 00:00:01,000\nOne.\n\n2\n00:00:01,000 --> 00:00:02,000\n\n\n3\n00:00:02,000 --> 00:00:03,000\nThree.";
   assert.deepEqual(subtitleWords(blank).map(word => word.text), ["One.", "Three."]);
 });
+
+test("a one-tick caption can be exported and reopened on a seven-sample clip", async () => {
+  const { roundedSubtitleCues, SAMPLE_RATE } = await import("../src/core/subtitle-clock.mjs");
+  for (const separator of [",", "."]) {
+    const file = "1\n00:00:00,000 --> 00:00:00,001\nGo! Stop.\n".replaceAll(",", separator);
+    const words = readWordTimes(subtitleWords(file), 7 / SAMPLE_RATE, true);
+    const exported = subtitles(roundedSubtitleCues(phrases(words), 7));
+    assert.deepEqual(readWordTimes(subtitleWords(exported), 7 / SAMPLE_RATE, true), words);
+    assert.throws(() => readWordTimes(subtitleWords(file), 7 / SAMPLE_RATE));
+  }
+});
