@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { maskScores } from "../bench/metrics.mjs";
 import { readImage, sha256 } from "./media.mjs";
+import { finishedBackend } from "./backend.mjs";
 import reference from "./upscale-reference.json" with { type: "json" };
 
 export function pngDiff(x, y) {
@@ -61,6 +62,15 @@ export function checkDefault(tool, cpu, normal, backend, limits) {
   return report;
 }
 
+// The exact picture a surface must save. The package has one per backend, chosen by the backend that
+// finished. A backend nobody has measured has no reference, so its save cannot pass.
+export function referenceFor(surface, backend) {
+  const { backends, ...target } = reference[profile[surface]];
+  if (!backends) return target;
+  const sha256 = Object.hasOwn(backends, backend) ? backends[backend] : null;
+  return { ...target, sha256, ...(!sha256 && { unverified: backend ? `no measured reference for ${backend}` : "the finished backend was not recorded" }) };
+}
+
 export async function inspectPhotos(c, results, dir, limits) {
   const outputs = {};
   for (const surface of c.surfaces) {
@@ -68,10 +78,13 @@ export async function inspectPhotos(c, results, dir, limits) {
     const image = results[surface].image = await readImage(results[surface].bytes);
     const actual = outputs[surface] = fingerprint(image);
     if (c.tool === "upscale") {
-      const target = reference[profile[surface]];
+      if (profile[surface] === "package") actual.backend = finishedBackend(
+        await readFile(join(dir, surface + ".backend.json"), "utf8").then(JSON.parse).catch(() => null)) ?? null;
+      const target = referenceFor(surface, actual.backend);
       actual.model = "Real-ESRGAN 4×";
       actual.sizeMatch = actual.width === target.width && actual.height === target.height;
       actual.pixelMatch = actual.sha256 === target.sha256;
+      if (target.unverified) actual.unverified = target.unverified;
     }
   }
   if (!outputs.web) return { outputs };

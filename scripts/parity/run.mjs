@@ -134,8 +134,8 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
       log(`${c.id} ${surface} default ${result.ok ? "pass" : "FAIL"} (${result.reason ?? "worst frame PSNR: " + result.worstPsnr})\n`);
     if (c.photos) {
       for (const [name, o] of Object.entries(c.photos.outputs)) {
-        const model = o.model ? ` ${o.model} ${o.sizeMatch && o.pixelMatch ? "matches released pixels" : "DIFFERS from release"}` : "";
-        log(`${c.id} ${name} ${o.width}×${o.height}${model}\n`);
+        const model = o.model ? ` ${o.model} ${o.sizeMatch && o.pixelMatch ? "matches released pixels" : o.unverified ? "UNVERIFIED: " + o.unverified : "DIFFERS from release"}` : "";
+        log(`${c.id} ${name} ${o.width}×${o.height}${o.backend ? " on " + o.backend : ""}${model}\n`);
       }
       const d = c.photos.webDefault;
       if (d) log(`${c.id} website default ${d.backend || "unknown"} vs CPU ${d.ok ? "pass" : "FAIL"}\n`);

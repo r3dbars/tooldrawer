@@ -3,12 +3,13 @@
 // Both use the model cache the package already has (TOOLDRAWER_CACHE_DIR, or the repo's
 // dist/qa-models), and --offline / offline: true so a missing model fails instead of downloading.
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { findMomentsProblems, identifySpeakersProblems, removeMusicProblems, savedVideoProblems } from "./media.mjs";
 import { recordEnv } from "./encoder.mjs";
+import { recordBackend } from "./backend.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = ROOT + "packages/tooldrawer/bin/tooldrawer.mjs";
@@ -104,8 +105,13 @@ export async function runPackage(c, surface, { inputs, dir, env, mcp, check = sa
   // Audio, pictures, JSON and video go next to the result; text is read from the reply.
   const out = c.output === "text" ? undefined : file;
   if (c.encoder) env = recordEnv(env, join(dir, surface + ".encoder.json"));
+  if (c.tool === "upscale") {
+    const record = join(dir, surface + ".backend.json");
+    await rm(record, { force: true });
+    env = recordBackend(env, record);
+  }
   // The recorder is loaded when a process starts, so a recorded call gets a server of its own.
-  const own = c.encoder && surface === "local-mcp" ? await stdioClient(env) : null;
+  const own = (c.encoder || c.tool === "upscale") && surface === "local-mcp" ? await stdioClient(env) : null;
   const started = performance.now();
   let json;
   try {

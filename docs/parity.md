@@ -99,11 +99,15 @@ For Background Remover the CPU comparisons keep their original limits. The GPU c
 
 For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 synthetic text input from the seeded benchmark. Keeping that input fixed removes differences in fonts across computers. The content of `scripts/parity/upscale-reference.json` comes from the following saved PNGs, decoded to RGBA with `readImage` and measured with `fingerprint` in `photos.mjs`.
 
-| Surface | Model | Expected picture | Source |
+| Surface | Finished backend | Expected picture | Source |
 | --- | --- | --- | --- |
-| Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
-| Hosted chat panel | Real-ESRGAN 4× | 960 × 720 | Chrome CPU save matching the website pixels |
-| CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Decoded CLI and stdio PNGs with Detail 100 to match the browser |
+| Website | CPU, forced | 960 × 720 | Chrome save with the edge correction in `keepColor` |
+| Hosted chat panel | CPU | 960 × 720 | Chrome save matching the website pixels |
+| CLI and local MCP | WebGPU | 960 × 720 | Package save at Detail 100 on an Apple M5 Max |
+| CLI and local MCP | CPU | 960 × 720 | The same, with the faster routes refused. 105 of 691,200 pixels differ from WebGPU, by 1 level |
+| CLI and local MCP | Core ML | **Unverified** | Nobody has measured it, so a save that finishes there fails |
+
+The GPU and the CPU round a few pixels differently, so the package has an exact reference for each. `runPackage` watches the package's model sessions ([backend.mjs](../scripts/parity/backend.mjs)) and records the route that finished, after any fallback, in `<surface>.backend.json`. The save must match that route's hash. Matching another route's hash fails, and so does a save with no recorded backend. The [saved-output audit](output-audit.md) requires both records and checks them again. The command and local MCP must still agree on every pixel, so a run where one finishes on the GPU and the other on the CPU fails that pair, even when each matches its own reference. The tool's own result and telemetry do not change. The CPU hash comes from an Apple silicon Mac. A different processor may round differently and would fail until it is measured. A null in `upscale-reference.json` means unmeasured. Replace it only with a hash from a run that recorded that backend.
 
 The package defaults to Detail 50. This case requests 100 so it compares the same blend on all four surfaces. Each save must match its own dimensions and decoded pixel hash exactly. Pairs that share a rasterizer still compare pixels. Pairs that mix the website with another surface record `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes, because canvas, GPU and Detail defaults can still differ. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 

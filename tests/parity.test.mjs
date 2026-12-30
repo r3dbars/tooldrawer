@@ -229,12 +229,16 @@ test("the upscaler uses the same text pixels as the three released reference ima
   const { path } = (await buildInputs(["upscale.png"], tmp()))["upscale.png"];
   const input = fingerprint(await readImage(readFileSync(path)));
   assert.deepEqual(input, upscaleReference.input);
-  for (const [surface, scale] of [["web", 4], ["panel", 4], ["package", 4]]) {
-    const ref = upscaleReference[surface];
-    assert.deepEqual([ref.width, ref.height], [input.width * scale, input.height * scale]);
-    assert.match(ref.sha256, /^[a-f0-9]{64}$/);
-    assert.notEqual(ref.sha256, "0".repeat(64));
+  for (const ref of [upscaleReference.web, upscaleReference.panel, upscaleReference.package]) {
+    assert.deepEqual([ref.width, ref.height], [input.width * 4, input.height * 4]);
+    const hashes = ref.backends ? [ref.backends.webgpu, ref.backends.cpu] : [ref.sha256];
+    for (const hash of hashes) {
+      assert.match(hash, /^[a-f0-9]{64}$/);
+      assert.notEqual(hash, "0".repeat(64));
+    }
+    assert.equal(new Set(hashes).size, hashes.length);
   }
+  assert.deepEqual(Object.keys(upscaleReference.package.backends), ["webgpu", "cpu", "coreml"]);
 });
 
 test("web vs other surfaces needs both releases and the default save, while same-rasterizer pairs still compare pixels", () => {
