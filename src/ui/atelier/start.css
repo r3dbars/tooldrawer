@@ -135,15 +135,6 @@ canvas{display:block;width:100%;height:100%}
 .rotate:hover{color:#fff}
 .byline{grid-area:2/1/10/2;color:var(--quiet);margin-top:.6em;font-size:clamp(15px,1.35vw,21px)}
 body.modal-open{overflow:hidden}
-.home-picker{
-  --sans:Drawer,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace;
-  --card:#0b0b0c;--well:#2a2a2e;--line:var(--td-line);--line-strong:#49494d;
-  --text:var(--td-ink);--soft:#d0d0d3;--mute:var(--td-quiet);--dim:#a1a1a6;--hover:#ffffff10;
-  --purple:var(--text);--purple-ink:var(--text);--purple-tint:var(--td-soft);--inset:inset 0 0 transparent;
-}
-.home-picker :is(.dr-cat,.dr-search){border-radius:var(--td-radius)}
-@media (max-width:560px){.home-picker .dr-cat{min-height:44px}}
-@media (max-height:360px){.home-picker .dr-cat{min-height:30px}}
 @media(min-width:941px) and (min-aspect-ratio: 5/3){
   .hero{padding-block:2.2vw 4.7vw}.stage{width:95%;justify-self:center}
 }
