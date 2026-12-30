@@ -13,6 +13,7 @@ import { score, validateScore } from "../loop/contracts.mjs";
 import { framePsnr, readImage, readVideo, readWav, sha256 } from "./media.mjs";
 import { checkPhotoPair, inspectPhotos, photosPass, pngDiff } from "./photos.mjs";
 import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
+import { keepsStereo } from "./stereo.mjs";
 import { sameEncoderInput } from "./encoder.mjs";
 
 // Cross-runtime limits, measured from repeated runs (docs/parity.md has the numbers and why each
@@ -53,11 +54,12 @@ export const TOLERANCES = {
 
 const EXACT = { reference_size_equal: 1, reference_pixels_equal: 1, web_default_equal: 1, pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
   text_equal: 1, wer: 0, cer: 0, json_equal: 1, count_diff: 0, timing_diff_ms: 0, score_diff: 0,
-  tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1, default_export_ok: 1 };
+  tracks_equal: 1, frames_diff: 0, encoder_input_equal: 1, default_export_ok: 1, stereo_ok: 1 };
 // The direction a field improves in, and its unit.
 const FIELDS = {
   hash_equal: ["bool", "none"],
   default_export_ok: ["bool", "higher"],
+  stereo_ok: ["bool", "higher"],
   reference_size_equal: ["bool", "higher"], reference_pixels_equal: ["bool", "higher"], web_default_equal: ["bool", "higher"],
   rate_equal: ["bool", "higher"], duration_diff_ms: ["ms", "lower"], pcm_mae: ["ratio", "lower"], heard_wer: ["ratio", "lower"],
   size_equal: ["bool", "higher"], pixel_mae: ["ratio", "lower"], alpha_iou: ["ratio", "higher"], alpha_mae: ["ratio", "lower"],
@@ -181,11 +183,13 @@ function diffJson(tool, rawA, rawB) {
 
 // Field differences between two results of the same type. `hear` turns a WAV into words, for
 // audio that two engines render with different timing (speech): the words should still agree.
-export async function fieldDiff(a, b, { hear, encoder, tool } = {}) {
+export async function fieldDiff(a, b, { hear, encoder, tool, variant } = {}) {
   const f = { hash_equal: a.sha === b.sha ? 1 : 0 };
+  if (variant === "stereo") f.stereo_ok = 0;
   if (a.type !== b.type) return { ...f, size_equal: 0 };
   if (a.type === "wav") {
     const x = readWav(a.bytes), y = readWav(b.bytes);
+    if (variant === "stereo") f.stereo_ok = Number(keepsStereo(x) && keepsStereo(y));
     f.rate_equal = x.rate === y.rate && x.channels === y.channels ? 1 : 0;
     f.duration_diff_ms = Math.abs(x.samples.length - y.samples.length) / (x.rate * x.channels) * 1000;
     f.pcm_mae = meanDiff(x.samples, y.samples, 32768);
@@ -258,7 +262,7 @@ export async function compareCase(c, dir, { hear } = {}) {
     const [a, b] = pair.split(":");
     if (!results[a] || !results[b]) { pairs.push({ pair, missing: [a, b].filter(s => !results[s]), fields: {}, match: null }); continue; }
     const heard = c.heard && hear ? memo(hear) : undefined;
-    const fields = await fieldDiff(results[a], results[b], { hear: heard, encoder: c.encoder, tool: c.tool });
+    const fields = await fieldDiff(results[a], results[b], { hear: heard, encoder: c.encoder, tool: c.tool, variant: c.variant });
     if (c.softwareReference) fields.default_export_ok = Number(defaults[a].ok && defaults[b].ok);
     const basis = photos && checkPhotoPair(c.tool, photos, a, b, fields);
     const failing = Object.entries(fields).filter(([k, v]) => {
@@ -284,8 +288,8 @@ export function parityScores(report, base = {}) {
         unit: "bool", better: "higher", threshold: { op: "==", value: 1 } });
     if (c.photos) add({ check, tool: c.tool, metric: "photo_outputs", value: Number(photosPass(c)),
       unit: "bool", better: "higher", threshold: { op: "==", value: 1 } });
-    // A tool's second case keeps its own metrics beside the first's: second.<a>:<b>.<field>.
-    const pre = c.variant === "second" ? "second." : "";
+    // Keep existing first-case keys and give every other variant its own metrics.
+    const pre = c.variant && c.variant !== "first" ? c.variant + "." : "";
     for (const p of c.pairs) {
       if (p.match == null) {
         failed++;

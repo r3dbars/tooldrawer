@@ -46,7 +46,8 @@ export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, h
   else args.push("--allowedTools", ...(setup === "local" ? [`mcp__${LOCAL_SERVER}`] : []), "Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill");
   // Claude keeps its own temp files under /tmp unless CLAUDE_CODE_TMPDIR names another folder.
   const tmp = scratchTmp(home);
-  const command = { cmd: "claude", args, model, env: baseEnv({ HOME: home, CLAUDE_CONFIG_DIR: home, TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", ...env, ...(token && { CLAUDE_CODE_OAUTH_TOKEN: token }) }) };
+  const command = { cmd: "claude", args, model, env: baseEnv({ HOME: home, CLAUDE_CONFIG_DIR: home, TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, DISABLE_AUTOUPDATER: "1", ...env,
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false", ...(token && { CLAUDE_CODE_OAUTH_TOKEN: token }) }) };
   return sandboxed(command, { home, writable: [cwd, home, env.TOOLDRAWER_CACHE_DIR] });
 }
 

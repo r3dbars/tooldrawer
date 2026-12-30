@@ -30,6 +30,14 @@ export function pngDiff(x, y) {
 export const fingerprint = ({ width, height, rgba }) => ({ width, height, sha256: sha256(rgba) });
 const profile = { web: "web", panel: "panel", directory: "panel", cli: "package", "local-mcp": "package" };
 
+// A hardware adapter can still lead to CPU execution. Use the upscaler's
+// completed step for this save, ignoring model loads and failed attempts.
+export function upscaleBackend(events, from = 0) {
+  const done = events.find((e, i) => i >= from && e.tool === "upscale" &&
+    e.event === "run_finished" && e.action === "step_complete");
+  if (done?.backend === "wasm" || done?.backend === "webgpu") return done.backend;
+}
+
 // Match the normal website save against a separate CPU save of this exact input.
 // On a CPU-only machine require exact agreement and report that no GPU ran.
 export function checkDefault(tool, cpu, normal, backend, limits) {

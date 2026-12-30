@@ -65,6 +65,7 @@ function fieldsFor(c, pair) {
   const web = pair.split(":").includes("web");
   const fields = ["hash_equal"];
   if (c.output === "wav") fields.push("rate_equal", "duration_diff_ms", "pcm_mae");
+  if (c.variant === "stereo") fields.push("stereo_ok");
   if (c.output === "text") fields.push("text_equal", "wer", "cer");
   if (c.output === "video") fields.push("tracks_equal", "duration_diff_ms", "frames_diff", "pixel_mae", "pcm_mae");
   if (c.heard) fields.push("heard_wer");

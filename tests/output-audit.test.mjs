@@ -6,6 +6,8 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, u
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { wavBytes } from "../scripts/parity/media.mjs";
+import { stereoCleanup } from "../scripts/parity/stereo.mjs";
 import { auditFailure, auditManifest, auditRun, outputRequirements, saveFailure } from "../scripts/proof/output-audit.mjs";
 import { PARITY_CASES, VARIANTS, pairsOf } from "../scripts/parity/cases.mjs";
 import { compareCase } from "../scripts/parity/compare.mjs";
@@ -55,15 +57,19 @@ test("a clean run must identify the intended revision and run, even if all its r
 
 const sample = new URL("../public/examples/podcast.txt", import.meta.url);
 const other = new URL("../docs/demos/files/voice-memo-script.txt", import.meta.url);
-async function textRun(t) {
+const textRun = async t => savedRun(t, PARITY_CASES.transcribe, ".txt", await readFile(sample));
+const stereoRun = t => savedRun(t, VARIANTS.stereo["clean-audio"], ".wav",
+  stereoCleanup(Float32Array.from({ length: 48000 * 3 }, (_, i) => 0.3 * Math.sin(i / 7))));
+
+async function savedRun(t, c, ext, bytes) {
   const root = await mkdtemp(join(tmpdir(), "output-audit-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const c = PARITY_CASES.transcribe, dir = join(root, "out", c.id);
+  const dir = join(root, "out", c.id);
   await mkdir(dir, { recursive: true });
   for (const s of c.surfaces) {
-    await copyFile(sample, join(dir, s + ".txt"));
+    await writeFile(join(dir, s + ext), bytes);
     if (["web", "panel", "directory"].includes(s))
-      await writeFile(join(dir, s + ".meta.json"), JSON.stringify({ ms: 1, ext: ".txt" }));
+      await writeFile(join(dir, s + ".meta.json"), JSON.stringify({ ms: 1, ext }));
   }
   const row = await compareCase(c, dir);
   const report = reportFor(row), file = join(root, "report.json");
@@ -76,6 +82,54 @@ async function textRun(t) {
   await utimes(file, 1770000010, 1770000010);
   return { report, root, dir, file, plan };
 }
+
+test("the stereo audit accepts and replays both saved channels", async t => {
+  const { report, file } = await stereoRun(t);
+  assert.equal(report.cases[0].pairs[0].fields.stereo_ok, 1);
+  const result = await auditRun(file, expected);
+  assert.deepEqual(result.issues.filter(s => s.includes("clean-audio+stereo")), []);
+  assert.equal(result.replayedCases, 1);
+});
+
+test("mono cleanup still replays without a stereo measurement", async t => {
+  const { file } = await savedRun(t, PARITY_CASES["clean-audio"], ".wav", wavBytes([0, 0.3, -0.3, 0], 48000));
+  const result = await auditRun(file, expected);
+  assert.deepEqual(result.issues.filter(s => s.startsWith("clean-audio ")), []);
+  assert.equal(result.replayedCases, 1);
+});
+
+test("a claimed stereo match requires a present, passing stereo_ok measurement", async t => {
+  const { report } = await stereoRun(t);
+  const missing = structuredClone(report);
+  delete missing.cases[0].pairs[0].fields.stereo_ok;
+  assert.ok(issues(missing).includes("clean-audio+stereo web:panel field missing stereo_ok"));
+  for (const value of [0, 2, true, "1"]) {
+    const invalid = structuredClone(report);
+    invalid.cases[0].pairs[0].fields.stereo_ok = value;
+    assert.ok(issues(invalid).includes("clean-audio+stereo web:panel invalid stereo_ok"));
+  }
+});
+
+test("a passing stereo report cannot replace a missing panel save", async t => {
+  const { dir, file } = await stereoRun(t);
+  await rm(join(dir, "panel.wav"));
+  const result = await auditRun(file, expected);
+  assert.ok(result.issues.includes("clean-audio+stereo missing panel.wav"));
+  assert.equal(result.replayedCases, 0);
+});
+
+test("a passing stereo report cannot hide two identical saves with duplicated channels", async t => {
+  const { dir, file } = await stereoRun(t);
+  const wav = await readFile(join(dir, "web.wav"));
+  for (let i = 44; i < wav.length; i += 4) wav.writeInt16LE(wav.readInt16LE(i), i + 2);
+  for (const name of ["web.wav", "panel.wav"]) {
+    await writeFile(join(dir, name), wav);
+    await utimes(join(dir, name), 1770000000, 1770000000);
+  }
+  const result = await auditRun(file, expected);
+  assert.ok(result.issues.includes("clean-audio+stereo web:panel artifact mismatch"));
+  assert.equal(result.replayedCases, 0);
+});
 
 test("missing, duplicate, skipped and contradictory rows fail for their own reasons", async t => {
   const { report } = await textRun(t);

@@ -115,13 +115,25 @@ test("the runtime route serves code that both the website and a panel can start"
 test("only this build's address is cached for good", async () => {
   const cache = async (query) => (await get("/edit-video-runtime/worker.js" + query, async () => file("x"))).headers.get("cache-control");
   assert.match(await cache("?v=build7"), /immutable/);
-  assert.equal(await cache("?v=build6"), "public, no-cache");
-  assert.equal(await cache("?v=libs3"), "public, no-cache");
+  assert.equal(await cache(""), "public, no-cache");
   // A saved library has to open without asking the site, or a second file fails offline.
   for (const name of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm", "transformers.min.js"]) {
     const library = async query => (await get("/edit-video-runtime/" + name + query, async () => file("x"))).headers.get("cache-control");
     assert.match(await library("?v=libs3"), /immutable/, name);
-    for (const query of ["", "?v=libs2", "?v=build7"]) assert.equal(await library(query), "public, no-cache", name + query);
+    assert.equal(await library(""), "public, no-cache", name);
+  }
+});
+
+test("an open tab without a service worker cannot load another release's video code", async () => {
+  for (const path of ["worker.js?v=build6", "worker.js?v=libs3", "moments-worker.js?v=build7&v=build6",
+    "ort.wasm.min.mjs?v=libs2", "ort-wasm-simd-threaded.wasm?v=build7", "transformers.min.js?v="]) {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await get("/edit-video-runtime/" + path, () => file("another build"), { method });
+      assert.equal(res.status, 404, path);
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      assert.equal(res.headers.get("access-control-allow-origin"), "*");
+      assert.equal(await res.text(), "");
+    }
   }
 });
 

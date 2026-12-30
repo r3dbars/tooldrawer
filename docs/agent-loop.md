@@ -151,6 +151,8 @@ The page is one HTML file with inline CSS, no scripts and a content security pol
 
 ## Release gate
 
+**Website releases are [on hold](distribution.md#publishing-hold).** In the public repository, `npm run release` stops even in check mode. Use `npm run release:status` to inspect saved results. The release steps below, including `--from-dev`, describe the earlier workflow.
+
 `npm run release` runs `npm run check`, then compares the candidate's stored scores with the last release's before it can publish (`scripts/loop/release-scores.mjs`). The baseline is the newest `live-*` tag reachable from HEAD, as `score:history -- baseline` picks it. Only records from a clean tree count. It refuses when:
 
 - the candidate has no stored scores for a required check: `check`, `discovery` (the `queries` and `holdout` sets), `local-package`, `qa-required` (one real run of every tool on the website and in a simulated chat panel, [browser QA](browser-qa.md#the-required-set)), `parity` (the run totals of `npm run parity`, [surface parity](parity.md)) and bench quality for every tool in `TOOL_METRICS` with its own metric.
