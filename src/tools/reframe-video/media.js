@@ -656,7 +656,7 @@ async function scratchFile(expected) {
       target: new StreamTarget(new WritableStream({ write: chunk => writer.write(chunk), close: () => writer.close(), abort: () => writer.abort() }), { chunked: true, chunkSize: 4 << 20 }),
       result: async type => new Blob([await handle.getFile()], { type }),
       async discard() {
-        await writer.abort();
+        try { await writer.abort(); } catch { /* Preserve the export error and still release the file. */ }
         await clearSaved(name);
       },
     };

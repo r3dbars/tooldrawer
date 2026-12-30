@@ -346,7 +346,7 @@ function editor(ctx, file, words, length) {
       const ok = await saving;
       if (stale()) return;
       if (ok) saved = wanted;
-      else message.textContent = "Not saved yet. Press Save video to try again.";
+      else message.textContent = "Save unconfirmed. Check Downloads before trying again.";
     } catch {
       if (!stale()) message.textContent = "The download was blocked. Press Save video to try again.";
     }

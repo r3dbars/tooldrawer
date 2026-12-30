@@ -79,6 +79,15 @@ test("the file waits in private storage, and nothing is left behind by a crash, 
   files.full = true;
   await assert.rejects(save(file), { plain: true, code: "quota_exceeded" });
   assert.deepEqual([...files.keys()], [scratch]);
+
+  let stored = 0;
+  files.syncHandle = {
+    write() { return stored ? 0 : ++stored; },
+    close() { throw new Error("Close failed"); },
+  };
+  await assert.rejects(save(file), { plain: true, code: "quota_exceeded" });
+  assert.equal(stored, 1);
+  assert.deepEqual([...files.keys()], [scratch]);
 });
 
 test("a fast video keeps every frame up to 60 a second, and every other one above", async () => {

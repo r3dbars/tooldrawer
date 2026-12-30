@@ -449,7 +449,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held, ratio, tim
       const ok = await saving;
       if (stale()) return;
       if (ok) saved = out.version;
-      say(ok ? `Saved. Your video is ${formatTenths(keptLength(JSON.parse(out.version)))} long.` : "Not saved yet. Press Save video to try again.");
+      say(ok ? `Saved. Your video is ${formatTenths(keptLength(JSON.parse(out.version)))} long.` : "Save unconfirmed. Check Downloads before trying again.");
     } catch {
       // save() has already reported why.
       if (!stale()) say("The download was blocked. Press Save video to try again.");

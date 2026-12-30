@@ -128,6 +128,47 @@ test("a slow save belongs to the key that started it", async (t) => {
   assert.deepEqual([small.dataset.saved, copy.dataset.saved, notice.classList.on, notice.textContent], [undefined, undefined, false, "Saved"]);
   settle();
 
+  // A cancelled link or a thrown error must leave Save available immediately.
+  const revoked = [];
+  URL.revokeObjectURL = url => revoked.push(url);
+  const create = document.createElement;
+  const retry = slow("Save clip", true);
+  const capture = new Set();
+  document.defaultView = {
+    addEventListener(type, fn, early) { if (type === "click" && early) capture.add(fn); },
+    removeEventListener(type, fn, early) { if (type === "click" && early) capture.delete(fn); },
+  };
+  for (const phase of ["capture", "bubble", "throw"]) {
+    let removed = false;
+    document.createElement = () => ({
+      click() {
+        if (phase === "throw") throw new Error("Download failed");
+        const event = new Event("click", { cancelable: true });
+        Object.defineProperty(event, "target", { value: this });
+        for (const fn of capture) fn(event);
+        if (phase === "bubble") this.onclick?.(event);
+        event.preventDefault(); // A listener higher up the page.
+      },
+      remove() { removed = true; },
+    });
+    const done = press(retry);
+    retry.release();
+    if (phase !== "throw") assert.equal(await done, false);
+    else await assert.rejects(done, /Download failed/);
+    assert.equal(capture.size, 0);
+    assert.equal(removed, true);
+    assert.equal(retry.dataset.saved, undefined);
+    assert.equal(notice.textContent, "");
+  }
+  assert.deepEqual(revoked, ["blob:mock", "blob:mock", "blob:mock"]);
+  document.createElement = create;
+  const retried = press(retry);
+  retry.release();
+  assert.equal(await retried, true);
+  assert.equal(retry.dataset.saved, "Saved");
+  assert.equal(capture.size, 0);
+  settle();
+
   // A chat app that refuses the file is not a save, and one that takes it is.
   const before = files;
   for (const taken of [false, true]) {

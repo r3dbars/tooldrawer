@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { collect, collectorRejectStats } from "../src/worker/observability.js";
+import { issueTicket } from "../src/worker/panel-ticket.js";
 import worker from "../src/worker/index.js";
 
 const SITE = "https://tooldrawer.app";
@@ -196,6 +197,38 @@ test("a probe-marked failure reaches Sentry in the audit environment and its rec
   assert.equal(audit.ok, true);
   // The same rows never pass as production evidence.
   assert.equal(reconcileSentry(events, rows).ok, false);
+});
+
+test("the collector echoes the same audit run it forwards on the first unmarked event", async t => {
+  const bodies = capture(t);
+  const env = { APP_METRICS: "on", ...PH, RELEASE_SHA: "abc123", EVENT_LIMIT: limiter(100), MCP_SESSION_KEY: randomUUID() };
+  const query = "a1b2c3d4e5", header = "k3j4h5g6f7", signed = "q9w8e7r6t5";
+  const probe = { "X-ToolDrawer-Probe": "audit" };
+  const headed = { ...probe, "X-ToolDrawer-QA-Run": header };
+  const ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), "claude", { audit: true, run: signed });
+  for (const [card, headers, expected] of [
+    [false, probe, query],
+    [false, headed, header],
+    [true, headed, signed],
+    [false, {}, undefined],
+  ]) {
+    const c = ctx();
+    const path = card ? "/api/panel-events" : "/api/events";
+    const body = card ? { ticket, events: [event(randomUUID(), {
+      surface: "panel", client: "grok", basic: true, event: "playback", action: "started", tool: "voice",
+    })] } : [event(randomUUID())];
+    const reply = await worker.fetch(new Request(SITE + path + "?td_qa_run=" + query, {
+      method: "POST", body: JSON.stringify(body),
+      headers: { origin: card ? "null" : SITE, "content-type": card ? "text/plain" : "application/json", ...headers },
+    }), env, c);
+    await Promise.all(c.jobs);
+    assert.equal(reply.status, 202);
+    assert.equal(reply.headers.get("X-ToolDrawer-QA-Run"), expected ?? null);
+    const rows = bodies.splice(0).filter(b => b.url.includes("posthog")).flatMap(b => JSON.parse(b.body).batch);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].properties.qa_run, expected);
+    assert.equal(rows[0].properties.release, expected ? "local" : "abc123");
+  }
 });
 
 test("a QA run id rides only on audit traffic and reaches PostHog, Sentry and the page", async t => {

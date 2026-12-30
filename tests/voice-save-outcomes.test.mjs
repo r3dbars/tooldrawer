@@ -492,6 +492,27 @@ test("a blocked browser download reports the completed take and keeps the filena
   assert.equal(latestOutcome().saved, "no");
 });
 
+test("a cancelled browser click leaves the take unsaved and reports only a decline", t => {
+  const host = setup(t);
+  setHostSave(undefined);
+  begin("voice", "script")("ready");
+  document.defaultView = new EventTarget();
+  document.createElement = tag => Object.assign(new FakeNode(tag), {
+    click() {
+      const event = new Event("click", { cancelable: true });
+      Object.defineProperty(event, "target", { value: this });
+      document.defaultView.dispatchEvent(event);
+      event.preventDefault();
+    },
+  });
+  assert.equal(save(wav(), NAME), false);
+  const rows = host.exports();
+  assert.deepEqual(rows.map(row => row.action), ["requested", "declined"]);
+  assertFinished(rows[1], "declined", false);
+  assert.equal(latestOutcome().saved, "no");
+  assert.ok(!JSON.stringify(rows).includes(NAME));
+});
+
 test("browser saves mark the matching take only, including after restoring an earlier take", t => {
   const host = setup(t);
   setHostSave(undefined);
