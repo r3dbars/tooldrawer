@@ -222,11 +222,9 @@ export function summarizeSpeakers(turns, speakerMeta, options = {}) {
 
   const stats = speakerMeta.map((meta, idx) => {
     const mine = meta.id === meta.id ? (turnsBySpeaker.get(meta.id) || []) : [];
-    let speakingTotal = 0;
-    for (let i = 0; i < mine.length; i++) {
-      speakingTotal += Math.max(0, mine[i].end - mine[i].start);
-    }
-    const speakingSec = round3(speakingTotal);
+    // A reassignment can put overlapping turns under one speaker. Keep both rows.
+    const spans = mergeIntervals(mine.map(t => [t.start, t.end]));
+    const speakingSec = round3(spans.reduce((sum, [start, end]) => sum + Math.max(0, end - start), 0));
     const prev = existingMap.get(meta.id);
     let sample;
     if (
@@ -885,7 +883,7 @@ export function applySpeakerEdits(result, edits = {}) {
   const labelFor = (id, fallback) => {
     if (!speakerIdPresent(id)) return fallback || "Unknown";
     if (Object.prototype.hasOwnProperty.call(renames, id)) {
-      const custom = String(renames[id] ?? "").trim();
+      const custom = String(renames[id] ?? "").replace(/\s+/g, " ").trim();
       if (custom) return custom;
     }
     return baseSpeakers.get(id)?.label || fallback || id;

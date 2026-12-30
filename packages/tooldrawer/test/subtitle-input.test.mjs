@@ -176,3 +176,13 @@ test("re-exported caption words fit the fractional final sample", async () => {
     assert.equal(readWordTimes(subtitleWords(subtitles(collapsed, vtt)), 1, true)[0].text, "Go.");
   }
 });
+
+test("subtitle clocks reject overflowing hours and preserve long valid cues", () => {
+  for (const vtt of [false, true]) {
+    const cue = { start: 3600000, end: 3600000.001, text: "Ready" };
+    const file = subtitles([cue], vtt);
+    assert.deepEqual(subtitleWords(file), [cue]);
+    assert.throws(() => subtitleWords(file.replace("--> 1000:", "--> " + "9".repeat(306) + ":")), /Invalid subtitle time/);
+    assert.throws(() => subtitles([{ ...cue, end: Number.MAX_VALUE }], vtt), /Invalid subtitle time/);
+  }
+});

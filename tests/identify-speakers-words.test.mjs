@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { phrases } from "../src/tools/formats.js";
 import { formatSpeakers } from "../src/tools/identify-speakers/export.js";
-import { attachTranscript, parseTranscript } from "../src/tools/identify-speakers/format.js";
+import { applySpeakerEdits, attachTranscript, parseTranscript } from "../src/tools/identify-speakers/format.js";
 
 const words = [
   { start: 0.1, end: 0.55, text: "Set" },
@@ -61,4 +61,30 @@ test("single-source transcripts retain phrase and word formats", () => {
   assert.deepEqual(parseTranscript({ segments, words: [] }), segments);
   assert.deepEqual(parseTranscript({ words: words.map(({ start, end, text }) => ({ start, end, word: text })) }), words);
   assert.deepEqual(parseTranscript({ chunks: [{ timestamp: [0.1, 1.4], text: "Set wait go." }] }), segments);
+});
+
+test("merging or reassigning overlapping turns counts shared seconds once and keeps both rows", () => {
+  const base = {
+    durationSec: 10,
+    speakers: ["A", "B", "C"].map(id => ({ id, label: id })),
+    turns: [
+      { id: "one", speakerId: "A", start: 0, end: 5, text: "First" },
+      { id: "two", speakerId: "B", start: 3, end: 7, text: "Second" },
+      { id: "three", speakerId: "C", start: 7, end: 10, text: "Third" },
+    ],
+  };
+  assert.deepEqual(applySpeakerEdits(base).speakers.map(s => s.speakingSec), [5, 4, 3]);
+  for (const edit of [{ merges: { B: "A" } }, { turnOverrides: { two: "A" } }]) {
+    const result = applySpeakerEdits(base, { ...edit, renames: { A: " Lee  Ray " } });
+    const saved = JSON.parse(formatSpeakers(result, "json"));
+    assert.deepEqual(saved.speakers.map(s => [s.id, s.speakingSec, s.share, s.turnCount]), [
+      ["A", 7, 0.7, 2], ["C", 3, 0.3, 1],
+    ]);
+    assert.equal(saved.speakers[0].label, "Lee Ray");
+    assert.deepEqual(saved.turns.map(t => t.speaker), ["Lee Ray", "Lee Ray", "C"]);
+    assert.deepEqual(saved.turns.map(t => t.overlap), [false, false, false]);
+    for (const format of ["txt", "srt", "vtt"]) {
+      assert.equal(formatSpeakers(result, format).match(/Lee Ray/g)?.length, 2);
+    }
+  }
 });
