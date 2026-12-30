@@ -490,7 +490,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await btn("Try a sample").tap();
     await expect(btn(/ again$/)).toBeVisible({ timeout: 15_000 });
     expect(sampleAttempts).toBe(1);
-    await expect(status).toHaveText(/could not open the example/i);
+    await expect(status).toHaveText(/the sample couldn’t download/i);
     await expect(btn("Save transparent PNG")).toBeHidden();
     // Nothing to start over yet. Its space stays, so Retry does not move.
     await expect(btn("Start over")).toBeHidden();

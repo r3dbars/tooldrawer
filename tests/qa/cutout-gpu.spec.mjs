@@ -316,7 +316,7 @@ test("@cutout @error blocked code hosts stay quiet on open, then the job says wh
   await expect.poll(() => [runtime.length, library.length], { timeout: 90_000 }).toEqual([2, 2]);
   await expect(page.locator(".open-download")).toBeHidden();
   await expect(retry).toBeHidden();
-  await expect(studio).not.toContainText("Could not load");
+  await expect(studio).not.toContainText("couldn’t load");
 
   await studio.locator('input[type="file"]').setInputFiles(await photo(page));
   await expect(studio.getByRole("status")).toHaveText("This tool couldn’t load. Check your connection, then try again.");

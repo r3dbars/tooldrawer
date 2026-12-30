@@ -34,7 +34,7 @@ test("@clean-audio Shorten pauses removes the long gap from the saved WAV", asyn
   await expect.poll(() => player.evaluate(a => a.duration)).toBeCloseTo(after, 2);
   await expect(button("Shortened")).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  await button("Undo").click();
+  await button("Restore pauses").click();
   await expect(button("Shortened")).toHaveCount(0);
   await expect.poll(() => player.evaluate(a => a.duration)).toBeCloseTo(before, 2);
   await button("Shorten pauses").click();
