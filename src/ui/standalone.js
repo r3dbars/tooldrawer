@@ -1,9 +1,10 @@
-import { appEl, state, refreshCacheInfo } from "./app.js";
+import { appEl, state, hostNotice, refreshCacheInfo } from "./app.js";
 import { modelInUse } from "./model-use.js";
 import { button as key, el, line } from "../tools/controls.js";
 import { invalidateModelNote } from "./model-note.js";
 import { deferModel } from "../tools/model-storage.js";
 import { boot } from "./boot.js";
+import { watchFolderDrops } from "./folder-drop.js";
 import { installModelStorage } from "./model-storage-entry.js";
 import { modelRemoved, modelVersion, watchCode } from "./offline.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
@@ -165,6 +166,7 @@ state.askHere = (button, title, text, yes, no) => {
 
 // Listen before the first tool opens and starts a worker.
 watchCode();
+watchFolderDrops(state, hostNotice);
 boot(null, { syncPage, installAddDialog,
 });
 
