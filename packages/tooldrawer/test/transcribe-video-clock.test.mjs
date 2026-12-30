@@ -8,7 +8,6 @@ import { captionWords } from "../src/core/caption-cache.mjs";
 import { subtitleWords } from "../src/core/subtitle-input.mjs";
 import { readWordTimes } from "../src/shared/caption-paint.js";
 import { encodeWav } from "../src/shared/encode-wav.js";
-import { subtitles } from "../src/shared/formats.js";
 import { transcribe } from "../src/tools/transcribe.mjs";
 
 const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "needs ffmpeg on PATH";
@@ -35,7 +34,7 @@ async function timedVtt(t, words, samples = 16000, segments = words) {
   assert.equal(result.analysisCached, true);
   assert.deepEqual(result.words, words);
   assert.deepEqual(result.segments, segments);
-  assert.equal(result.srt, subtitles(segments));
+  assert.deepEqual(subtitleWords(result.srt), subtitleWords(result.vtt));
   assert.equal(await readFile(outputPath, "utf8"), result.vtt);
   return result;
 }

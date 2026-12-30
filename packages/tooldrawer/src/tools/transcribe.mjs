@@ -457,12 +457,12 @@ function transcriptTime(samples) {
   return samples === 0 ? 0 : Math.max(1, Math.round(samples / (SAMPLE_RATE / 1000))) / 1000;
 }
 
-// A positive word interval can round to a single instant on the WebVTT clock.
-function timedVttCues(captions, samples) {
+// A positive word interval can round to a single instant on the SRT and WebVTT clock.
+function roundedSubtitleCues(captions, samples) {
   const collapsed = ({ start, end }) => start < end && subtitleMilliseconds(start) === subtitleMilliseconds(end);
   const durationMs = subtitleMilliseconds(transcriptTime(samples));
   if (!captions.length || !durationMs) return captions;
-  const cues = durationMs === 1 || captions.some(collapsed) ? fitVttCues(captions, durationMs) : captions;
+  const cues = durationMs === 1 || captions.some(collapsed) ? fitSubtitleCues(captions, durationMs) : captions;
   // Add Captions divides the cue evenly. Compare the last word's share with
   // the rounded overhang in samples, since a word cannot start at EOF.
   const last = cues.at(-1), perMs = SAMPLE_RATE / 1000;
@@ -470,12 +470,12 @@ function timedVttCues(captions, samples) {
   if (durationMs > 1 && end > samples) {
     const words = last.text.trim().split(/\s+/).length;
     const span = end - subtitleMilliseconds(last.start) * perMs;
-    if (span <= (end - samples) * words) return fitVttCues(captions, durationMs - 1);
+    if (span <= (end - samples) * words) return fitSubtitleCues(captions, durationMs - 1);
   }
   return cues;
 }
 
-function fitVttCues(captions, durationMs) {
+function fitSubtitleCues(captions, durationMs) {
   const count = Math.min(captions.length, durationMs);
   const cues = [];
   let previousEnd = 0;
@@ -637,13 +637,14 @@ export async function transcribe({
 
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
+  const cues = words ? roundedSubtitleCues(captions, samples) : captions;
   const result = {
     durationSec: transcriptTime(samples),
     text: texts.join(" "),
     ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,
-    srt: subtitles(captions, false),
-    vtt: subtitles(words ? timedVttCues(captions, samples) : captions, true),
+    srt: subtitles(cues, false),
+    vtt: subtitles(cues, true),
   };
 
   let resolvedOut = null;
