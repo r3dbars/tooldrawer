@@ -45,6 +45,7 @@ export function createModelStorage(options = {}) {
         const entry = snapshot.snapshots.get(row.id);
         if (!entry || row.state === "unknown" || row.state === "missing")
           return { ...row, canRemove: false, canRepair: false };
+        entry.version = options.modelVersion?.(row.id);
         const { targets, files, shared, hasShared, repairBytes } = plan(entry, snapshot.snapshots, sources);
         return { ...row, shared, hasShared, repairBytes, canRemove: !!targets.length, canRepair: !!files.size };
       });
@@ -71,6 +72,7 @@ export function createModelStorage(options = {}) {
       if (!locks?.request) fail("unavailable");
       async function idle() {
         if (await options.inUse?.(id)) fail("busy");
+        if (entry.version !== options.modelVersion?.(id)) fail("stale");
         if (signal?.aborted) fail("cancelled");
       }
       await idle();
@@ -113,5 +115,5 @@ export function createModelStorage(options = {}) {
     }
   }
 
-  return { listLocalModels, removeModel: id => update(id, false), repairModel: (id, callbacks) => update(id, true, callbacks) };
+  return { listLocalModels, removeModel: (id, callbacks) => update(id, false, callbacks), repairModel: (id, callbacks) => update(id, true, callbacks) };
 }

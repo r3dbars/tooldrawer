@@ -7,6 +7,19 @@ import { ownedBuckets, sampleBucket } from "../tools/model-storage.js";
 const code = new Set();
 let ready, cleared = false, timer, listening = false, sending, channel, generation = 0;
 
+// An identical reinstall must not be deleted by an old confirmation in another tab.
+const versions = new Map();
+const modelKey = id => id === "add-captions" ? "edit-video" : id;
+export function modelVersion(id) {
+  const key = modelKey(id);
+  if (!versions.has(key)) versions.set(key, Symbol());
+  return versions.get(key);
+}
+export function modelRemoved(id) {
+  versions.delete(modelKey(id));
+  try { channel?.postMessage({ removedModel: id }); } catch {}
+}
+
 // A paused tab can resume with a positive has() from before Clear cache.
 // Do not reopen that bucket just to check the model line.
 export async function savedCache(name) {
@@ -27,6 +40,7 @@ export async function stillSaved(model) {
 }
 
 function reset() {
+  versions.clear();
   generation++;
   ready = undefined;
   clearTimeout(timer);
@@ -90,6 +104,7 @@ export function watchCode() {
   try {
     channel = new BroadcastChannel(CODE_CHANNEL);
     channel.onmessage = event => {
+      if (event.data?.removedModel) return versions.delete(modelKey(event.data.removedModel));
       if (!event.data?.forget) return add(event.data);
       reset();
       document.dispatchEvent(new Event("td-cache-cleared"));

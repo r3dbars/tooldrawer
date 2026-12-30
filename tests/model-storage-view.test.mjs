@@ -106,6 +106,22 @@ test("failed, incomplete and unverifiable removal never claim success or leak er
   assert.ok(action("Check again"));
 });
 
+test("leaving storage cancels a removal still waiting for a busy tool", async t => {
+  const gate = Promise.withResolvers();
+  let signal;
+  const { action, dispose } = setup(t, async () => [ready], async (_, options) => {
+    signal = options.signal;
+    await gate.promise;
+  });
+  await tick();
+  action("Remove Sketch").onclick();
+  const pending = action("Remove model Sketch").onclick();
+  dispose();
+  assert.ok(signal.aborted);
+  gate.resolve();
+  await pending;
+});
+
 test("retry recovers from unavailable inventory and unmount ignores late results", async t => {
   let count = 0;
   const { root, action, dispose } = setup(t, async () => {

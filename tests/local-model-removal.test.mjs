@@ -37,6 +37,22 @@ function fixture() {
   return { put, stores, deleted, opened, options, ...createModelStorage(options) };
 }
 
+test("reinstalling the same key during the busy check invalidates removal", async () => {
+  const f = fixture(), gate = Promise.withResolvers();
+  let version = 0;
+  f.options.modelVersion = () => version;
+  f.options.inUse = () => gate.promise;
+  f.put(compactBucket, webUpscaler);
+  await f.listLocalModels();
+  const pending = f.removeModel("upscale");
+  f.stores.get(compactBucket).delete(webUpscaler.url);
+  f.put(compactBucket, webUpscaler);
+  version++;
+  gate.resolve(false);
+  await assert.rejects(pending, code("stale"));
+  assert.deepEqual(f.deleted, []);
+});
+
 test("removes only the observed current key, excluding samples, other buckets, old revisions and unrelated entries", async () => {
   const f = fixture();
   f.put(compactBucket, webUpscaler);
