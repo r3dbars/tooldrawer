@@ -512,7 +512,7 @@ export function createThreeBusPlayer(ctx, player, {
           ended = true;
           fire("pause");
           fire("ended");
-          audioCtx?.suspend?.().catch(() => {});
+          if (myGen === gen) audioCtx?.suspend?.().catch(() => {});
         };
       }
       node.start(syncTime, startAt);
@@ -526,7 +526,8 @@ export function createThreeBusPlayer(ctx, player, {
     if (typeof AudioCtx() !== "function") {
       return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
     }
-    if (offset >= duration - 0.01) offset = 0;
+    const replay = offset >= duration - 0.01;
+    if (replay) offset = 0;
     ended = false;
     try {
       ensureGraph();
@@ -534,7 +535,8 @@ export function createThreeBusPlayer(ctx, player, {
       return Promise.reject(err);
     }
     const myGen = ++gen;
-    const resuming = audioCtx.state !== "running" && typeof audioCtx.resume === "function"
+    // On replay, queue resume even if the pending suspend still shows "running".
+    const resuming = (replay || audioCtx.state !== "running") && typeof audioCtx.resume === "function"
       ? Promise.resolve(audioCtx.resume())
       : Promise.resolve();
     return resuming.then(() => {

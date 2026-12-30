@@ -358,7 +358,7 @@ async function speech(stored, only) {
 // Original play together, each into its own gain, and share one clock across seeks
 // and switches. Shortened has another timeline and plays alone.
 function streamComparison(result) {
-  return (audio, gains, mode, offset, ended, failed) => {
+  return (audio, gains, mode, offset, ended, failed, speed = 1) => {
     const tracks = mode === "shortened" ? [result.shortened] : [result.clean, result.original];
     const pending = new Set(), { frames: length } = tracks[0];
     let stopped = false, cursor = Math.floor(offset * RATE), when = audio.currentTime;
@@ -377,6 +377,7 @@ function streamComparison(result) {
         }
         const node = audio.createBufferSource();
         node.buffer = buf;
+        if (node.playbackRate) node.playbackRate.value = speed;
         node.connect(gains[k]);
         pending.add(node);
         node.onended = () => {
@@ -388,7 +389,7 @@ function streamComparison(result) {
         };
         node.start(when);
       });
-      when += (end - start) / RATE;
+      when += (end - start) / (RATE * speed);
     }
     enqueue().then(enqueue).catch(failed);
     return {

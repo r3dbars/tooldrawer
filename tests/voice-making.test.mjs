@@ -47,11 +47,17 @@ test("pressing a sentence that is ready jumps there, playing or paused", async t
   assert.equal(page.sentence(4).style.cursor, "pointer");
   assert.equal(page.sentence(5).style.pointerEvents, "none");
   page.ctx().currentTime = 5;
+  page.container.querySelector("#v-speed").click(); // 1.25×
   press(page, 1);
   await flush();
   assert.equal(page.play.getAttribute("aria-label"), "Pause");
   assert.equal(page.container.querySelector("#v-cur").textContent, "0:00");
   assert.equal(page.sentence(1).classList.contains("active"), true);
+  const [first] = page.ctx().live;
+  assert.equal(first.buffer.duration, 1.6, "two seconds of speech at 1.25×");
+  page.ctx().currentTime = first.when + 0.8;
+  page.draw();
+  assert.equal(page.container.querySelector("#v-cur").textContent, "0:01");
   page.play.click();
   assert.equal(page.play.getAttribute("aria-label"), "Play");
   press(page, 3);
