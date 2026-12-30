@@ -25,13 +25,31 @@ test("overlapping speech words round trip at the next cue's start without fillin
 });
 
 test("overlapping words share a cue if either side would round to zero duration", () => {
-  for (const [start, end] of [[0.5004, 1.25], [1.4998, 1.4999]]) {
-    const words = [{ text: "Wait.", start: 0.5, end: 1.5 }, { text: "Now!", start, end }];
-    for (const vtt of [false, true]) {
-      const file = subtitles(timedSubtitleCues(words), vtt);
-      assert.deepEqual(subtitleWords(file).map(w => w.text), ["Wait.", "Now!"]);
-      assert.deepEqual(parseTranscript(file), [{ text: "Wait. Now!", start: 0.5, end: 1.5 }]);
+  for (const [text, firstEnd, start, end, expectedEnd] of [
+    ["Wait.", 1.5, 0.5004, 1.25, 1.5],
+    ["Wait.", 1.5, 1.4998, 1.4999, 1.5],
+    ["Wait.", 0.5003, 0.5002, 0.5004, 0.501],
+    ["Wait", 0.5003, 0.5002, 0.5004, 0.501],
+  ]) {
+    const words = readWordTimes([{ text, start: 0.5, end: firstEnd }, { text: "Now!", start, end }], 2);
+    for (const group of [phrases, timedSubtitleCues]) {
+      for (const vtt of [false, true]) {
+        const file = subtitles(group(words), vtt);
+        assert.deepEqual(subtitleWords(file).map(w => w.text), [text, "Now!"]);
+        assert.deepEqual(parseTranscript(file), [{ text: text + " Now!", start: 0.5, end: expectedEnd }]);
+      }
     }
+  }
+});
+
+test("an earlier word ending late cannot hide the pause after the last word of a phrase", () => {
+  const words = readWordTimes([
+    { text: "Take", start: 0.1, end: 0.8 },
+    { text: "a", start: 0.68, end: 0.78 },
+    { text: "breath.", start: 1.44, end: 1.9 },
+  ], 2);
+  for (const group of [phrases, timedSubtitleCues]) {
+    assert.deepEqual(group(words), [{ text: "Take a", start: 0.1, end: 0.78 }, words[2]]);
   }
 });
 

@@ -4,22 +4,30 @@ export function phrases(words) {
   const out = [];
   for (const word of words) {
     const last = out.at(-1);
-    let split = !last ||
+    const split = !last ||
       word.start - last.end > 0.65 ||
       word.end - last.start > 4 ||
       last.text.length + word.text.length >= 40 ||
       endsPhrase(last.text);
-    if (last && split && word.start < last.end) {
-      // The next word takes over at its start. Keep the words together
-      // if either cue would be empty on the subtitle clock.
+    if (last && word.start < last.end) {
+      const start = subtitleMilliseconds(last.start);
       const at = subtitleMilliseconds(word.start);
-      split = subtitleMilliseconds(last.start) < at && at < subtitleMilliseconds(word.end);
-      if (split) last.end = word.start;
+      const end = subtitleMilliseconds(word.end);
+      if (split && start < at && at < end) {
+        last.end = word.start;
+      } else if (split || start === end) {
+        // A split needs a tick on each side. Keep the combined span
+        // when the clock cannot show both, with at least one tick.
+        last.text += " " + word.text;
+        last.end = Math.max(last.end, word.end);
+        if (subtitleMilliseconds(last.end) === start) last.end = (start + 1) / 1000;
+        continue;
+      }
     }
     if (split) out.push({ ...word });
     else {
       last.text += " " + word.text;
-      last.end = Math.max(last.end, word.end);
+      last.end = word.end;
     }
   }
   return out;
