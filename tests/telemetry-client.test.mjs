@@ -241,6 +241,45 @@ test("two tools that fail the same way inside 2 s are two reports", async t => {
   assert.deepEqual(events().filter(e => e.event === "error").map(e => e.tool), ["edit-video", "add-captions"]);
 });
 
+for (const basic of [true, false]) {
+  test(`model fallback keeps only fixed labels in ${basic ? "basic" : "detailed"} reports`, async t => {
+    const { m, events } = await page(t, { basic, consent: !basic });
+    const timer = m.modelTimer("kokoro", { backend: "wasm", attempt: 1 });
+    timer.mark("start");
+    const valid = { err_name: "TypeError", err_code: "webgpu_unavailable", gpu_vendor: "apple", execution: "main" };
+    timer.mark("fallback", valid);
+    timer.mark("fallback", Object.fromEntries(Object.keys(valid).map(key => [key, "unlisted"])));
+    timer.done();
+    const rows = events().filter(e => e.event === "model_load" && e.action === "fallback");
+    assert.equal(rows.length, 2);
+    for (const [key, value] of Object.entries(valid)) {
+      assert.equal(rows[0][key], value);
+      assert.equal(rows[1][key], undefined);
+    }
+    assert.ok(rows.every(validEvent));
+  });
+
+  test(`long runs keep valid timings and fixed backend labels in ${basic ? "basic" : "detailed"} reports`, async t => {
+    const clock = { now: 0 };
+    const { m, events } = await page(t, { basic, consent: !basic, clock });
+    m.opened("transcribe", "route");
+    for (const backend of ["wasm", "unknown", "private_label", 3]) {
+      const finish = m.begin("transcribe", "file");
+      clock.now += 86400001;
+      finish("ready", { backend, compute_ms: 86400001, decode_ms: 12.6, read_ms: -1 });
+    }
+    m.metric("panel", "mount", { ttfb_ms: 86400001, blocked_ms: 600001 });
+    const rows = events();
+    const ends = rows.filter(e => e.event === "run_finished");
+    assert.deepEqual(ends.map(e => e.backend), ["wasm", "other", "other", undefined]);
+    for (const e of ends)
+      assert.deepEqual([e.ms, e.compute_ms, e.decode_ms, e.read_ms], [86400000, 86400000, 13, 0]);
+    const panel = rows.find(e => e.event === "panel");
+    assert.deepEqual([panel.ttfb_ms, panel.blocked_ms], [86400000, 600000]);
+    assert.ok(rows.every(validEvent));
+  });
+}
+
 test("modelTimer reports per-stage and cumulative timings and ignores marks after the end", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
@@ -254,6 +293,7 @@ test("modelTimer reports per-stage and cumulative timings and ignores marks afte
   at(1400, "session_created");
   clock.now = 1500;
   timer.done();
+  timer.fail(new Error("late failure after ready"));
   at(1700, "first_infer");
   at(1800, "fetch_start"); // after the end: ignored
   timer.fail(new Error("late"));

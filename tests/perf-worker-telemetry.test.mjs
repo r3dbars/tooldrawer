@@ -151,7 +151,7 @@ test("validEvent enforces UUIDv4, app_build, prototype safety, undefined own key
         visit: U1,
         id: U2,
         run: U3,
-        check: eventSchema.options.check[0],
+        check: "cutout_images",
         items: 0,
         issues: 0,
       }),

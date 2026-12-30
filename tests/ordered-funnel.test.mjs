@@ -125,6 +125,20 @@ test("releases, visits and panel calls cannot be mixed to complete a run", () =>
   assert.equal(conflict.hosted[0].exported, 0);
 });
 
+test("the earliest useful result by page sequence determines whether it was a preview", () => {
+  for (const previewFirst of [true, false]) {
+    const events = [
+      start(), row("td_ttfv", 3, "other"),
+      row("td_ttfv", 4, previewFirst ? "first_preview" : "first_audio"), end("ready"),
+      row("td_ttfv", 6, previewFirst ? "first_audio" : "first_preview"),
+    ];
+    for (const input of [events, events.toReversed()]) {
+      const [run] = orderedFunnel(input).runs;
+      assert.deepEqual([run.firstValue, run.firstPreview, run.completed], [1, Number(previewFirst), 1]);
+    }
+  }
+});
+
 test("a request, an unsuccessful save or an export before completion is never a kept result", () => {
   const evidence = [start(), save(4, "browser_started"), end("ready"), row("td_ttfv", 6, "first_audio"),
     ...["requested", "dialog_opened", "approved", "host_requested", "declined", "unconfirmed",

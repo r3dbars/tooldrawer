@@ -363,6 +363,19 @@ test("a GPU failure sends the same photo to the CPU, and the page stays there", 
     await assert.rejects(job, { name: "AbortError" });
     assert.deepEqual(made.map(w => [w.sent.length, w.dead]), [[1, true]]);
   });
+  await t.test("one warm worker crash reports one recovery before returning the photo", async t => {
+    t.after(() => { release("upscale"); hold("upscale"); });
+    const made = workers(t, [{ loaded: true, cache: true }, { result }]);
+    await preload({ ...context(), preloadOnly: true }, "upscale");
+    made[0].postMessage = () => queueMicrotask(() => made[0].onerror({ preventDefault() {} }));
+    const errors = [];
+    const { onDiagnostic } = await import("../src/ui/metrics.js");
+    t.after(onDiagnostic(e => { if (e.event === "error") errors.push(e); }));
+    assert.equal(await enlargePhoto(context(), input), result);
+    assert.equal(made.length, 2);
+    assert.deepEqual(errors.map(e => [e.action, e.fields.err_code, e.fields.fallback]),
+      [["worker", "worker_failed", true]]);
+  });
   await t.test("a new worker that fails hands the photo to the CPU", async t => {
     const made = workers(t, [failed, { result }, { result }]), ctx = context();
     assert.equal(await enlargePhoto(ctx, input), result);

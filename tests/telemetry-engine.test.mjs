@@ -172,6 +172,23 @@ test("prepare, then speak: the first real job after a prepared load is its first
   assert.equal(first.first_infer_ms, first.ms, "timed from the job's own start, not since ready");
 });
 
+test("cancelling at GPU fallback closes the load once and skips the CPU request", async t => {
+  const log = capture(t);
+  const engine = createEngine("voice");
+  const { requests } = harness(t, (w, { gpu }) => w.reply(gpu
+    ? { error: "GPU device lost", errorName: "InvalidStateError", errorStage: "model_session" }
+    : { result: "cpu" }));
+  await assert.rejects(engine.run(voice, ({ phase }) => {
+    if (phase === "fallback") {
+      engine.cancel();
+      engine.cancel();
+    }
+  }), { name: "AbortError" });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(log.loads(), ["start", "fallback", "cancelled"]);
+  assert.deepEqual(log.errors().map(e => e.fields.fallback), [true]);
+});
+
 test("a GPU failure is reported with fallback before the CPU retry loads", async t => {
   const log = capture(t);
   harness(t, (w, { gpu }) => w.reply(gpu

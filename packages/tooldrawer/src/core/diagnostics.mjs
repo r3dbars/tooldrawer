@@ -272,7 +272,8 @@ async function sendRow(live, steps, { mode, headers, audit, start, stopped }) {
     row.ok = false;
     row.err_code ??= stopped;
   }
-  row.ms = Math.round(performance.now() - start);
+  row.ms = Math.min(DAY_MS, Math.round(performance.now() - start));
+  row.download_ms = Math.min(DAY_MS, row.download_ms);
   // A failed run always names a fixed code and the step it failed in; a
   // successful one names neither.
   if (row.ok) delete row.err_code;
@@ -286,8 +287,6 @@ async function sendRow(live, steps, { mode, headers, audit, start, stopped }) {
     row.hits = Math.min(row.hits, 1000);
     row.attempts = Math.min(row.attempts, 1000);
     row.bytes = Math.min(row.bytes, 2 ** 32);
-    row.download_ms = Math.min(row.download_ms, 86400000);
-    row.ms = Math.min(row.ms, 86400000);
   }
   try {
     row.return_band = await returnBand(getCacheDir(), Date.now(), !!headers["X-ToolDrawer-Probe"] || mode === "lab").catch(() => "unknown");

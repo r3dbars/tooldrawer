@@ -575,8 +575,8 @@ export async function infer(ctx, type, input) {
       done = true;
       event.preventDefault();
       const info = { name: "ErrorEvent", message: event?.message || "Worker error", code: "worker_failed" };
-      if (!cold.fail(info, "worker")) report("worker", info, tags);
-      reject(Object.assign(new DOMException("Local model blocked.", "SecurityError"), { stage: "worker" }));
+      if (!cold.fail(info, "worker")) report("worker", info, { ...tags, ...(gpuRecovers(type, info) && { fallback: true }) });
+      reject(markReported(Object.assign(new DOMException("Local model blocked.", "SecurityError"), { stage: "worker" })));
     };
     const failed = async data => {
       done = true;

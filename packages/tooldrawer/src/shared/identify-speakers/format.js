@@ -557,7 +557,8 @@ export function splitTranscriptAtTurns(segments, sortedTurns) {
     const seg = segments[i];
     const { start, end } = segmentTimes(seg);
     const text = String(seg.text || "").replace(/\s+/g, " ").trim();
-    if (seg.said || !text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    // Moving a single word to a later slice can reverse words that started together.
+    if (seg.said || !text.includes(" ") || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       out.push(seg);
       continue;
     }
@@ -573,8 +574,7 @@ export function splitTranscriptAtTurns(segments, sortedTurns) {
       out.push(seg);
       continue;
     }
-    // One word is too short to tell two people apart by where it starts and stops.
-    const saidBy = text.includes(" ") ? wholePhraseSpeaker(start, end, inside) : null;
+    const saidBy = wholePhraseSpeaker(start, end, inside);
     if (saidBy != null) {
       out.push({ ...seg, saidBy });
       continue;
