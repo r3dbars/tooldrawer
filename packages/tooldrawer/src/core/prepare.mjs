@@ -192,7 +192,12 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   for (const [model, file] of files) {
     const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, tool, voiceId, preferCompact: tool === "speak" && compact });
     signal?.throwIfAborted();
-    if (asset.path !== join(cacheDir, asset.sha256 + ".bin")) await saveModel(cacheDir, asset.sha256, asset.bytes);
+    if (asset.path !== join(cacheDir, asset.sha256 + ".bin") && !await saveModel(cacheDir, asset.sha256, asset.bytes)) {
+      throw new ToolError("Could not save the model for offline use.", {
+        code: "cache_error",
+        hint: "Free up disk space or set TOOLDRAWER_CACHE_DIR to a folder you can write to.",
+      });
+    }
     hashes.push(asset.sha256);
   }
   return { tool, cacheDir, hashes, voice: voiceId };

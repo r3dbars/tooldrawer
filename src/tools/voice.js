@@ -30,7 +30,7 @@ export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { followWords, save, copyResult, focusIfLost } from "./controls.js";
+import { followWords, save, copyFocus, copyResult, focusIfLost } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
 
@@ -106,7 +106,6 @@ export function createVoiceTool({
   isConnected,
   isStandalone,
   browserLink,
-  copyText,
   grokVoice,
   isChatGPT,
   canDownload,
@@ -584,7 +583,7 @@ export function createVoiceTool({
     if (typeof __SITE_BUILD__ === "undefined") {
       device = deviceSpeech(alternate, {
         article: grokPhone(), track: trackDevice, draft: () => curText,
-        splitSentences, copyText, chatDraft: () => chatDraft, narrator: () => curVoice,
+        splitSentences, chatDraft: () => chatDraft, narrator: () => curVoice,
         voiceLinkOpener, browserLink,
       });
       return device.reset();
@@ -1489,6 +1488,8 @@ export function createVoiceTool({
       if (background && !isSynth) finishPreparation();
     }
     if (!isSynth) return;
+    cancelRun?.();
+    cancelRun = null;
     keepMade?.();
     keepMade = null;
     playT = 0;
@@ -1532,7 +1533,7 @@ export function createVoiceTool({
   // Cancel keeps the sentences already made, as one more entry in the bounded
   // take cache. The next run finds them there like those of a finished take.
   const UNFINISHED = "unfinished";
-  let keepMade;
+  let keepMade, cancelRun;
   // The sentence with silence after it, in the waveform's own steps of 96 samples.
   function withRest(out, steps) {
     const speech = new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength);
@@ -1573,10 +1574,14 @@ export function createVoiceTool({
     trialEligible = false;
     trialSpent = true;
     changes++;
-    // One time-to-first-value clock per Generate. Text the chat supplied and nobody edited counts as prefill.
-    askedWarm = !!engine.ready;
-    inputGiven("voice", script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text");
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,retry:raw === failedText || undefined,...assignment});
+    // Retry keeps the original wait and warm state. A sentence may have played before the failure.
+    const retrying = raw === failedText;
+    if (!retrying) askedWarm = !!engine.ready;
+    const kind = script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text";
+    inputGiven("voice", kind, { keep: retrying });
+    const finish = begin("voice", script ? "sample" : "script", {
+      warm: engine.ready, save_only: !autoPlay, retry: retrying || undefined, ...assignment,
+    }, { keepResult: takeCache.size > 0 });
     failedText = undefined;
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
@@ -1634,6 +1639,8 @@ export function createVoiceTool({
     if (ahead) ahead.stop = true;
     clearTimeout(releaseTimer);
     const job = ++revision;
+    // A save of the restored take must not complete this cancelled run.
+    cancelRun = () => finish("cancelled", { ...stats, ...continuity() });
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
     const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
     const sentences = native ? curSegs.map(seg => seg.text) : voiceParts(raw);
@@ -2029,7 +2036,7 @@ export function createVoiceTool({
       }
       return null;
     } finally {
-      if (job === revision) keepMade = null;
+      if (job === revision) keepMade = cancelRun = null;
       if (loading) loadEvent("cancelled");
       finish("cancelled",{...stats,...continuity()});
     }
@@ -2470,14 +2477,18 @@ export function createVoiceTool({
     saving = wavBtn.disabled = true;
     wavBtn.classList.remove("done");
     try {
-      const saved = await save(await takeAtSpeed(take, playSpeed), wavName(curSegs, curVoice.name));
+      const name = wavName(curSegs, curVoice.name);
+      const audio = await takeAtSpeed(take, playSpeed);
+      if (revision !== actionRevision || take !== activeTake) return;
+      const saved = await save(audio, name);
       if (saved && revision === actionRevision && take === activeTake) {
         showError("", "save");
         flashDone(wavBtn);
       }
     } catch (err) {
+      if (revision !== actionRevision || take !== activeTake) return;
       failed("export", err);
-      if (revision === actionRevision) showError("Couldn’t save the WAV file. Press Save again.", "save");
+      showError("Couldn’t save the WAV file. Press Save again.", "save");
     } finally {
       if (revision === actionRevision) {
         saving = false;
@@ -2526,11 +2537,12 @@ export function createVoiceTool({
     const raw = curText.trim();
     if (!raw || copying) return;
     const revision = actionRevision;
+    const canSelect = copyFocus(copyBtn);
     copying = copyBtn.disabled = true;
     copyBtn.classList.remove("done");
     press("copy", { chars: raw.length });
     try {
-      await copyResult(raw, "script");
+      await copyResult(raw, "script", canSelect, () => revision === actionRevision);
       if (revision === actionRevision) {
         showError("", "copy");
         flashDone(copyBtn);
@@ -2538,7 +2550,7 @@ export function createVoiceTool({
     } catch {
       // copyResult() reports the clipboard error itself.
       if (revision !== actionRevision) return;
-      if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) {
+      if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.() && canSelect()) {
         if (!isEditing) enterEdit();
         editor.focus();
         editor.select();

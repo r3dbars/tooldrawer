@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import fs, { chmod, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -53,6 +55,64 @@ const cut = (bytes, { signal, headers } = {}) => new Response(new ReadableStream
     controller.error(new Error("terminated"));
   },
 }, { highWaterMark: 0 }), { headers });
+
+// Cap individual writes to the partial file, leaving locks and final saves alone.
+function limitPartialWrites(t, part, ...limits) {
+  const { open } = fs;
+  t.mock.method(fs, "open", async (path, ...args) => {
+    const file = await open(path, ...args);
+    if (path === part) {
+      const write = file.write.bind(file);
+      file.write = (data, offset, length, position) =>
+        write(data, offset, Math.min(length, limits.shift() ?? length), position);
+    }
+    return file;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    assert.equal(limits.length, 0, "each write limit was exercised");
+  });
+}
+
+test("short writes keep a resumed download contiguous across another interruption", async (t) => {
+  const part = join(await sandbox(t), PART);
+  await writeFile(part, BODY.subarray(0, 8));
+  limitPartialWrites(t, part, 3, 5);
+  async function* interrupted() {
+    yield BODY.subarray(8, 24);
+    yield BODY.subarray(24, 40);
+    throw new Error("terminated");
+  }
+  const calls = host(t, ({ call }) => call === 1 && new Response(interrupted(), { status: 206 }));
+  const progress = [];
+  await assert.rejects(fetchAsset("fixture", "weights", {
+    onProgress: ({ loaded }) => loaded && progress.push(loaded),
+  }), { errCode: "truncated" });
+  assert.deepEqual(progress, [24, 40]);
+  assert.deepEqual(await readFile(part), BODY.subarray(0, 40));
+
+  const asset = await fetchAsset("fixture", "weights");
+  assert.deepEqual(calls, [["raw", 8], ["raw", 40]]);
+  assert.deepEqual(asset.bytes, BODY);
+  assert.deepEqual(await readFile(asset.path), BODY);
+});
+
+test("a zero-byte write drops the partial file and finishes the download in memory", async (t) => {
+  const part = join(await sandbox(t), PART);
+  await writeFile(part, BODY.subarray(0, 8));
+  limitPartialWrites(t, part, 0);
+  const calls = host(t);
+  let kept;
+  const asset = await fetchAsset("fixture", "weights", {
+    onProgress: ({ loaded }) => { if (loaded) kept = existsSync(part); },
+  });
+  assert.equal(kept, false, "remove the partial before final verification");
+  assert.deepEqual(calls, [["raw", 8]]);
+  assert.deepEqual(asset.bytes, BODY);
+  assert.deepEqual(await readFile(asset.path), BODY);
+});
 
 test("a cancelled download continues on the next call", async (t) => {
   const dir = await sandbox(t);

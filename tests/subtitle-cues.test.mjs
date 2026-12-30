@@ -27,6 +27,14 @@ const readable = (cues, text, seconds) => {
   });
 };
 
+test("a pause after a clock time starts the next sentence on its own cue", () => {
+  const parts = ["We met at 8:05 p.m.", "Then we left."];
+  const { pcm, text, starts } = spoken([[parts[0], 0.4], [parts[1], 0.3]]);
+  const cues = subtitleCues(text, pcm, RATE);
+  assert.deepEqual(cues.map(c => c.text), parts);
+  assert.ok(Math.abs(cues[1].start - starts[1]) < 0.05);
+});
+
 test("each sentence is its own cue and starts when it is spoken", () => {
   for (const hiss of [0, 0.004]) {
     const { pcm, text, starts } = spoken([

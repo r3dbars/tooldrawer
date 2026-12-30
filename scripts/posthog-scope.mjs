@@ -109,6 +109,11 @@ export function isTestRow(release, auditRelease, debug, timestamp) {
   return false;
 }
 
+// Capture reports count each mark separately. Adoption excludes any non-null
+// audit_release, even an empty string.
+export const hasLocalRelease = p => p?.release === "local";
+export const hasAuditRelease = p => typeof p?.audit_release === "string" && p.audit_release !== "";
+
 // The audit cohort: synthetic QA traffic that carries the audit mark (release 'local' plus
 // audit_release, as the collector stamps a probe). The improvement loop reads these rows on
 // purpose (scripts/loop/audit-cohort.mjs). Every audit row is test traffic, so adoption
@@ -116,7 +121,7 @@ export function isTestRow(release, auditRelease, debug, timestamp) {
 export function isAuditTraffic(properties) {
   const p = properties;
   if (!p || typeof p !== "object") return false;
-  return p.release === "local" && typeof p.audit_release === "string" && p.audit_release !== "";
+  return hasLocalRelease(p) && hasAuditRelease(p);
 }
 
 // HogQL for the same cohort as isAuditTraffic(): the condition the audit-run pull selects with

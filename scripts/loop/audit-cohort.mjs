@@ -22,7 +22,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { isMain } from "../args.mjs";
-import { AUDIT_SQL, isAuditTraffic, isTestTraffic } from "../posthog-scope.mjs";
+import { AUDIT_SQL, hasAuditRelease, hasLocalRelease, isAuditTraffic, isTestTraffic } from "../posthog-scope.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { columns as EXPORT_COLUMNS, exportEvents, CURSOR_TIMESTAMP, CURSOR_UUID } from "../analytics/export.mjs";
 import { MAX_EVENTS } from "../analytics/handoffs.mjs";
@@ -152,7 +152,8 @@ export function scope(captured) {
     if (!p) continue;
     out.rows++;
     out.events[row.event] = (out.events[row.event] ?? 0) + 1;
-    if (isAuditTraffic(p)) { out.release_local++; out.audit_release++; }
+    if (hasLocalRelease(p)) out.release_local++;
+    if (hasAuditRelease(p)) out.audit_release++;
     if (validQaRun(p.qa_run)) out.qa_run++;
     if (isTestTraffic(p, row.timestamp ?? row.received_at)) out.adoption_dropped++;
     else out.adoption_kept++;

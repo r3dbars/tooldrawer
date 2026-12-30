@@ -281,6 +281,25 @@ test("the adoption rule drops every captured audit row", () => {
   for (const r of captured) assert.equal(isTestTraffic(r.properties, r.received_at), true);
 });
 
+test("scope counts each release mark independently while audit exports require both", () => {
+  const captured = [
+    props(),
+    { release: "local", qa_run: RUN },
+    { release: SHA, audit_release: SHA, qa_run: RUN },
+    { release: "local", audit_release: true },
+    { release: SHA, audit_release: "" },
+    { release: SHA },
+  ].map(p => row("$mcp_tool_call", p));
+
+  assert.deepEqual(scope(captured), {
+    rows: 6, release_local: 3, audit_release: 2, qa_run: 3,
+    adoption_kept: 1, adoption_dropped: 5, dropped_share: 5 / 6, events: { $mcp_tool_call: 6 },
+  });
+  const { stats } = toExport(captured, { qaRuns: [RUN] });
+  assert.equal(stats.kept, 1);
+  assert.equal(stats.not_audit, 5);
+});
+
 // Synthetic MCP calls: n sessions, each calling every tool once; `failing` fails that tool.
 function mcpRun(run, n, failing, t0) {
   const out = [];

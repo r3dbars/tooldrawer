@@ -550,7 +550,7 @@ const COMMAND_HELP = {
     "  --offline              Fail instead of downloading missing model files",
     "  --json                 Emit JSON only to stdout",
     "  --full                 Add per-query lists to saved JSON. With --json, return them and chapters.",
-    "  --quiet                Suppress stderr progress logs",
+    "  --quiet                Hide progress. With -o, print only the report path unless --json is set",
     "  -h, --help             Show this help",
   ].join("\n"),
 
@@ -2019,6 +2019,11 @@ async function executeCli(args, io, runtime = {}) {
         const startSec = parseFiniteNumber(values.start, "--start", schema.startSec);
         const endSec = parseFiniteNumber(values.end, "--end", schema.endSec);
         if (endSec !== undefined && endSec <= (startSec ?? 0)) throw inputError("--end must be later than --start.");
+        for (const name of ["export-clips", "thumbnails"]) {
+          if (values[name] !== undefined && !values[name].trim()) {
+            throw inputError(`--${name} needs an output folder.`, "Pass a folder path or leave out this option.");
+          }
+        }
         const rawQueries = Array.isArray(values.query) ? values.query : [];
         // The tool checks these too, with the field names an agent's server uses.
         const words = rawQueries.some((text) => text.trim());
@@ -2056,9 +2061,12 @@ async function executeCli(args, io, runtime = {}) {
         });
 
         const cleaned = withoutBytes(result);
+        const reportPath = cleaned.path ?? cleaned.outputPath;
         if (jsonMode) {
-          if (cleaned.path ?? cleaned.outputPath) writeSaved("find-moments", result, values.full);
+          if (reportPath) writeSaved("find-moments", result, values.full);
           else writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+        } else if (quiet && reportPath) {
+          writeOut(reportPath);
         } else {
           const lines = [];
           if (!quiet) {
@@ -2080,17 +2088,18 @@ async function executeCli(args, io, runtime = {}) {
             ].filter(Boolean);
             lines.push(parts.join("  "));
           }
-          if (cleaned.outputPath) lines.push(cleaned.outputPath);
+          if (reportPath) lines.push(reportPath);
           writeOut(lines.join("\n"));
         }
         return EXIT_CODES.OK;
       }
 
       case "identify-speakers": {
-        const { values, positionals } = parseArgs({
+        const { values, positionals, tokens } = parseArgs({
           args: rest,
           strict: true,
           allowPositionals: true,
+          tokens: true,
           options: {
             out: { type: "string", short: "o" },
             format: { type: "string" },
@@ -2126,13 +2135,12 @@ async function executeCli(args, io, runtime = {}) {
 
         const maxSpeakers = parseFiniteNumber(values["max-speakers"], "--max-speakers", schema.maxSpeakers);
         const minTurnSec = parseFiniteNumber(values["min-turn"], "--min-turn", schema.minTurnSec);
-        const speakerNamesList = [];
-        if (values.speakers !== undefined) {
-          speakerNamesList.push(...values.speakers.split(",").map((s) => s.trim()).filter(Boolean));
-        }
-        if (Array.isArray(values.speaker)) {
-          speakerNamesList.push(...values.speaker.map((s) => s.trim()).filter(Boolean));
-        }
+        // Parsed values group names by flag. Tokens keep both flags in the order given.
+        const speakerNamesList = tokens
+          .filter(({ kind, name }) => kind === "option" && (name === "speaker" || name === "speakers"))
+          .flatMap(({ name, value }) => name === "speakers" ? value.split(",") : [value])
+          .map((name) => name.trim())
+          .filter(Boolean);
         const speakerNames = speakerNamesList.length > 0 ? speakerNamesList : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 

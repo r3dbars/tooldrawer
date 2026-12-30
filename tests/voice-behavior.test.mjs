@@ -6,7 +6,7 @@ import { setHostSave } from "../src/tools/controls.js";
 // Named here so that `npm run check:fast -- --direct` picks this file for a change in voice.js.
 import { KOKORO_VOICES } from "../src/tools/voice.js";
 import { TakeCache } from "../src/tools/voice-takes.js";
-import { onDiagnostic } from "../src/ui/metrics.js";
+import { onDiagnostic, opened } from "../src/ui/metrics.js";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
 // The stand-in engine holds one sample value for a whole sentence, and each value names the
@@ -83,9 +83,12 @@ function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail 
 test("Cancel stops the job without an error, and Play works at once", async t => {
   let holding = true;
   const page = open(t, { hold: () => holding });
+  const endings = [];
+  t.after(onDiagnostic(e => { if (e.event === "run_finished") endings.push(e.action); }));
   page.tool.applyInput({ text: "The first line. The second line." });
   await page.play();
   page.$("#v-cancel").click();
+  assert.deepEqual(endings, ["cancelled"]);
   await flush();
   assert.equal(page.$("#v-err").hidden, true, "a cancel is not a failure");
   assert.equal(page.tool.modelBusy, false);
@@ -174,21 +177,24 @@ test("Play ends the early render at the sentence it is on", async t => {
   assert.deepEqual(page.asked.slice(3), ["af_heart: A new first line."], "the other two are already spoken");
 });
 
-test("a script starts on its first sentence, and each later one joins when it is ready", async t => {
-  // The clocks move only when told to, so the start never depends on how busy this machine is.
+function streamAudio(t, time) {
   const queued = [];
-  let clock = 0;
-  t.mock.method(performance, "now", () => 0);
   globalThis.AudioContext = class {
     state = "running"; destination = {};
-    get currentTime() { return clock; }
+    get currentTime() { return time(); }
     createBuffer(_, length) { return { duration: length / RATE, copyToChannel(data) { this.data = data; } }; }
     createBufferSource() { return { connect() {}, disconnect() {}, stop() {}, start() { queued.push(this.buffer.data); } }; }
     async close() {}
   };
   t.after(() => { delete globalThis.AudioContext; });
-  const playing = () => queued.flatMap(data => [...new Set(heard(Int16Array.from(data, value => value * 32768)))]);
+  return () => queued.flatMap(data => [...new Set(heard(Int16Array.from(data, value => value * 32768)))]);
+}
 
+test("a script starts on its first sentence, and each later one joins when it is ready", async t => {
+  // The clocks move only when told to, so the start never depends on how busy this machine is.
+  let clock = 0;
+  t.mock.method(performance, "now", () => 0);
+  const playing = streamAudio(t, () => clock);
   const page = open(t, { seconds: 4, hold: name => !name.endsWith("The first line.") });
   page.tool.applyInput({ text: "The first line. The second line. The third line." });
   await page.play();
@@ -328,6 +334,85 @@ for (const [next, retry] of [["The first line.", true], ["The second line.", und
     await page.play();
     assert.deepEqual(starts, [undefined, retry, undefined]);
   });
+
+for (const line of ["first", "second"]) {
+  test(`a retry counts first audio once when the ${line} sentence fails`, async t => {
+    const heardFirst = line === "second";
+    let ms = 0, failing = true;
+    t.mock.method(performance, "now", () => ms);
+    streamAudio(t, () => ms / 1000);
+    const blocked = name => failing && name.endsWith(`The ${line} line.`);
+    const page = open(t, { hold: blocked, fail: name => blocked(name) && "Failed to fetch" });
+    const starts = [], plays = [], values = [];
+    t.after(onDiagnostic(({ event, action, fields }) => {
+      if (event === "run_started") starts.push(fields);
+      if (event === "playback" && action === "started") plays.push(fields.run);
+      if (event === "ttfv") values.push([fields.run, action, fields.ttfv_ms, fields.warm]);
+    }));
+
+    page.tool.applyInput({ text: "The first line. The second line." });
+    await page.play();
+    ms = 100;
+    page.draw();
+    await page.release();
+    assert.equal(page.$("#v-err").hidden, false);
+    assert.equal(values.length, heardFirst ? 1 : 0);
+
+    failing = false;
+    ms = 600;
+    await page.play();
+    ms = 700;
+    page.draw();
+    assert.deepEqual(await page.saved(), ["af_heart: The first line.", "af_heart: The second line."]);
+    const [first, retry] = starts;
+    assert.notEqual(retry.run, first.run);
+    assert.equal(retry.retry_of, first.run);
+    assert.deepEqual([first.warm, retry.warm], [false, true]);
+    assert.deepEqual(plays, heardFirst ? [first.run, retry.run] : [retry.run]);
+    assert.deepEqual(values, [[heardFirst ? first.run : retry.run, "first_audio", heardFirst ? 100 : 700, false]]);
+
+    page.tool.applyInput({ text: "A new draft. A fresh start." });
+    await page.play();
+    ms = 900;
+    page.draw();
+    assert.deepEqual(values.slice(1), [[starts[2].run, "first_audio", 200, true]]);
+  });
+}
+
+test("saving an older WAV cannot take the first result from a script waiting for Retry", async t => {
+  let ms = 0, failing = false;
+  t.mock.method(performance, "now", () => ms);
+  streamAudio(t, () => ms / 1000);
+  const page = open(t, { fail: () => failing && "Failed to fetch" });
+  opened("voice", "route");
+  const starts = [], values = [];
+  t.after(onDiagnostic(({ event, action, fields }) => {
+    if (event === "run_started") starts.push(fields);
+    if (event === "ttfv") values.push([fields.run, action, fields.ttfv_ms]);
+  }));
+  const old = { text: "The old line." }, next = { text: "The new line. The new ending." };
+  page.tool.applyInput(old);
+  assert.deepEqual(await page.saved(), ["af_heart: The old line."]);
+  ms = 100;
+  failing = true;
+  page.tool.applyInput(next);
+  await page.play();
+  assert.equal(page.$("#v-err").hidden, false);
+  ms = 300;
+  failing = false;
+  page.tool.applyInput(old);
+  assert.deepEqual(await page.saved(), ["af_heart: The old line."]);
+  ms = 600;
+  page.tool.applyInput(next);
+  await page.play();
+  ms = 700;
+  page.draw();
+  assert.deepEqual(await page.saved(), ["af_heart: The new line.", "af_heart: The new ending."]);
+  const [original, failed, retry] = starts;
+  assert.equal(starts.length, 3);
+  assert.equal(retry.retry_of, failed.run);
+  assert.deepEqual(values, [[original.run, "export_ready", 0], [retry.run, "first_audio", 600]]);
+});
 
 test("Undo sample brings back the person's own words and voice", async t => {
   const page = open(t);

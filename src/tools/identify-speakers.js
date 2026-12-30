@@ -1,7 +1,7 @@
 // Identify Speakers. Find who speaks and when in an audio or video recording,
 // optionally align a JSON/SRT/VTT transcript, rename or merge speakers, and
 // export the timeline or speaker-labeled transcript.
-import { button, copyResult, el, fadeMore, followWords, leaveField, resetPicker, save } from "./controls.js";
+import { button, copyFocus, copyResult, el, fadeMore, followWords, leaveField, resetPicker, save } from "./controls.js";
 import { outputName } from "./output-name.js";
 import { transcriptAdvice } from "./studio-recovery.js";
 import { playFailed, transport, waveform } from "./transport.js";
@@ -405,6 +405,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   };
   ctx.onInterrupt?.(() => {
     words.stop();
+    resetCopy();
     transcriptLoadGen++;
     transcriptInput = resetPicker(transcriptInput);
   });
@@ -433,16 +434,17 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   const copyBtn = exportKey(copy, "Copy", async () => {
     resetCopy();
     const attempt = copyAttempt;
+    const isCurrent = () => !document.hidden && attempt === copyAttempt && !disposed && !ctx.signal?.aborted && copyBtn.isConnected;
     const text = formatSpeakersTxt(current);
     if (!text) return;
     try {
-      await copyResult(text, "result");
-      if (attempt !== copyAttempt || disposed) return;
+      await copyResult(text, "result", copyFocus(copyBtn), isCurrent);
+      if (!isCurrent()) return;
       showInlineNote("");
       copyBtn.classList.add("done");
       copyLabel.textContent = "Copied";
     } catch {
-      if (attempt !== copyAttempt || disposed) return;
+      if (!isCurrent()) return;
       copyLabel.textContent = "Copy failed";
       showInlineNote("Your browser blocked copying. Use Save TXT to keep the turns.", exportBar);
     }

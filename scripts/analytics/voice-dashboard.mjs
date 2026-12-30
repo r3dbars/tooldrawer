@@ -107,7 +107,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
     park(trend(
       "Recovery clues",
       "distinct runs per day for each clue",
-      "No clue proves the person got what they wanted. Voice runs carry no retry link, so a cancellation followed by a new run cannot be joined here. Regeneration can be refinement or frustration. A restored take reuses its earlier run ID.",
+      "No clue proves the person got what they wanted. Detailed reporting can link a retry to a failed run. A cancellation and the next run remain unlinked. Regeneration can be refinement or frustration. A restored take reuses its earlier run ID.",
       [
         series("run_finished", [action("cancelled")], runs, "Cancelled"),
         series("run_finished", [action("ready"), filter("fallback", "true")], runs, "Ready after GPU fallback"),

@@ -7,7 +7,7 @@ import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt } from "../brand.js";
 import { BRAND } from "./catalog.js";
 import { websiteCatalog } from "./site-tools.js";
-import { STATIC_ASSETS, SITE_TOOL_CHUNKS } from "./html.generated.js";
+import { DESIGN, STATIC_ASSETS, SITE_TOOL_CHUNKS } from "./html.generated.js";
 
 const ESC_TEST = /[&<>"']/;
 const ESC_ALL = /[&<>"']/g;
@@ -71,7 +71,7 @@ const HEAD_P0 = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="preload" as="font" href="/fonts/inter-display.woff2" type="font/woff2" crossorigin>
+<link rel="preload" as="font" href="${DESIGN.displayFont}" type="font/woff2" crossorigin>
 <title>${ESC_TITLE}</title>
 <meta name="description" content="${ESC_DESCRIPTION}">
 <link rel="canonical" href="`;

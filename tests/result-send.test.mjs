@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { fake, openHarness, settle } from "./fixtures/telemetry/identify-speakers-harness.mjs";
+import { deferredClipboard } from "./deferred-clipboard.mjs";
+import { fake, openHarness, settle, until } from "./fixtures/telemetry/identify-speakers-harness.mjs";
 import { buildChatContextPayload } from "../src/tools/identify-speakers/player.js";
 import { checkReports } from "./reports.mjs";
 
@@ -12,7 +13,7 @@ registerHooks({
     const source = {
       "./find-moments/media.js": `
         export const resolveOrigin = () => "";
-        export const createWorkerClient = () => ({ call: async () => ({}), terminate() {} });
+        export const createWorkerClient = () => ({ call: async () => ({ embeddings: Float32Array.of(1, 0) }), terminate() {} });
         export const loadVideoMetadata = async () => ({ duration: 20 });
         export const captureFramePng = null, fileSpan = null, findCut = null, pictureSince = null, isAbortError = null, pictureAt = null, rasterReferenceImage = null, showAt = null, trimMomentClip = null, watchJumps = player => ({ get time() { return player.currentTime; }, async done() {} });
       `,
@@ -28,25 +29,13 @@ registerHooks({
 });
 
 async function openResult(t, tool, onSendToHost) {
-  const cleanups = [];
-  t.after(() => cleanups.forEach(fn => fn()));
-  const h = await openHarness(t, { standalone: false, connected: true, onSendToHost });
+  const h = await openHarness(t, { toolId: tool, standalone: false, connected: true, onSendToHost });
   if (tool === "identify-speakers") {
     fake.buildChatContextPayload = buildChatContextPayload;
     await h.load();
   } else {
-    const { runFindMoments } = await import("../src/tools/find-moments.js");
-    await runFindMoments({
-      tool: { id: tool },
-      signal: new AbortController().signal,
-      status() {},
-      cleanup: fn => cleanups.push(fn),
-      url: () => "blob:sample",
-      show: root => h.container.replaceChildren(root),
-      isStandalone: () => false,
-      isConnected: () => true,
-      onSendToHost,
-    }, [new File([], "example.mp4", { type: "video/mp4" })]);
+    h.drawer.acceptFiles([new File([new Uint8Array(64)], "example.mp4", { type: "video/mp4" })]);
+    await until(() => h.findBtn("Copy timestamps") && !h.drawer.modelBusy, "video moments");
   }
   const send = h.findBtn("Send to chat");
   const copy = h.findBtn(tool === "find-moments" ? "Copy timestamps" : "Copy");
@@ -57,6 +46,99 @@ async function openResult(t, tool, onSendToHost) {
 for (const tool of ["find-moments", "identify-speakers"]) {
   test(`${tool} chat handoff`, async suite => {
     checkReports(suite, tool);
+    await suite.test("a hidden panel cannot copy or report a stale refusal", async t => {
+      const { copy, entries } = await openResult(t, tool);
+      const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+      const label = copy.textContent;
+      const attempt = copy.onclick();
+      document.hidden = true;
+      writes[0].reject(new DOMException("Blocked", "NotAllowedError"));
+      await attempt;
+      await settle();
+      assert.deepEqual(fallbacks, []);
+      assert.equal(copy.textContent, label);
+      assert.ok(!entries.some(e => e.action === "copy_failed" || (e.event === "error" && e.action === "output")));
+    });
+    await suite.test("leaving and returning cancels Copy even when the result is unchanged", async t => {
+      const { copy, drawer, entries } = await openResult(t, tool);
+      const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+      const label = copy.textContent;
+      const copies = () => entries.filter(e => e.action === "copied").length;
+      for (const blocked of [true, false]) {
+        const attempt = copy.onclick();
+        drawer.onDeactivate();
+        drawer.onActivate();
+        if (blocked) writes.at(-1).reject(new Error("Blocked"));
+        else writes.at(-1).resolve();
+        await attempt;
+        assert.deepEqual(fallbacks, []);
+        assert.equal(copy.textContent, label);
+        assert.equal(copy.disabled, false);
+      }
+
+      assert.equal(copies(), 0);
+      const retry = copy.onclick();
+      assert.equal(writes.length, 3);
+      writes[2].reject(new Error("Blocked"));
+      await retry;
+      assert.match(writes[0].text, /\d+:\d\d/);
+      assert.deepEqual(fallbacks, [writes[0].text]);
+      assert.equal(copy.textContent, "Copied");
+      assert.equal(copies(), 1);
+    });
+
+    await suite.test("only the latest Copy can retry an unchanged result", async t => {
+      const h = await openResult(t, tool);
+      const { writes, fallbacks } = deferredClipboard();
+      const label = h.copy.textContent;
+      const first = h.copy.onclick();
+      assert.equal(h.copy.disabled, false);
+      const next = h.copy.onclick();
+      assert.equal(writes[0].text, writes[1].text);
+      writes[1].resolve();
+      await next;
+      assert.equal(h.copy.textContent, "Copied");
+      writes[0].reject(new Error("Blocked"));
+      await first;
+      assert.deepEqual(fallbacks, []);
+      assert.equal(h.copy.textContent, "Copied");
+      if (tool === "find-moments") h.findBtn("±5s").click();
+      else h.renameFirst("Presenter");
+      assert.equal(h.copy.textContent, label);
+    });
+
+    await suite.test("a late refusal cannot copy the old text over an edited result", async t => {
+      const h = await openResult(t, tool);
+      const label = h.copy.textContent;
+      const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+      const first = h.copy.onclick();
+      if (tool === "find-moments") {
+        h.findBtn("±5s").click();
+        h.container.querySelector(".fm-query").value = "green kite";
+        h.container.querySelector(".fm-search").onsubmit(new Event("submit"));
+        await settle();
+      } else h.renameFirst("Presenter");
+      assert.equal(h.copy.disabled, false);
+      const retry = h.copy.onclick();
+      assert.notEqual(writes[0].text, writes[1].text);
+      assert.match(writes[1].text, tool === "find-moments" ? /0:06 green kite/ : /00:00 - 00:03 Presenter/);
+      writes[1].resolve();
+      await retry;
+      writes[0].reject(new Error("Blocked"));
+      await first;
+      assert.deepEqual(fallbacks, []);
+      assert.equal(h.copy.textContent, "Copied");
+
+      // The edit itself must cancel the request, even without another tap.
+      const pending = h.copy.onclick();
+      if (tool === "find-moments") h.findBtn("Best moments").click();
+      else h.renameFirst("Guest");
+      writes[2].reject(new Error("Blocked"));
+      await pending;
+      assert.deepEqual(fallbacks, []);
+      assert.equal(h.copy.textContent, label);
+    });
+
     await suite.test("refusal never turns Use Copy into another send", async t => {
       const calls = [];
       const h = await openResult(t, tool, payload => {

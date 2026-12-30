@@ -4,6 +4,12 @@
 
 export const MAX_MSG = 160;
 
+// Match the same extensions before and after path removal. Include numbered
+// copies like take (2).wav. An apostrophe inside a name isn't a delimiter.
+const fileEnd = /(?: ?\(\d+\))?\.(?:pdf|docx?|dotx|xlsx?|csv|tsv|txt|rtf|md|pptx?|odt|ods|odp|epub|eml|vcf|ics|zip|jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|svg|psd|dng|mp3|wave?|m4a|aac|flac|ogg|oga|opus|aiff?|caf|amr|web[am]|3gp|mp4|mov|m4v|mkv|avi|srt|vtt)\b/.source;
+const bareFile = new RegExp(/(?<![\\/\w.-]|\S')(?!')[^\s"`()<>[\]\\/“‘«]+/.source + fileEnd + "(?!-)", "gi");
+const remainingFile = new RegExp(/[^\s"`<>()[\]{},;]*/.source + fileEnd, "gi");
+
 // Remove common patterns from local Diagnostics: links, hosts, paths, file
 // names, emails, quoted text, long numbers and identifiers. Keep the shape of
 // the developer message.
@@ -18,21 +24,22 @@ function scrubOnce(m) {
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|@[\w-]+(?:\.[\w-]+)+|[\w.+-]+@[\w-]+/g, "<email>")
     .replace(/[\w.+-]*:\/\/[^\s'"`)>\]]*/g, "<url>")
     .replace(/www\.[\w-]+(?:\.[\w-]+)+[^\s'"`)>\]]*/gi, "<url>")
+    // Redact quoted text before a filename match can consume the closing quote.
+    .replace(/"(?:[^"\\]|\\.)*"|(?<!\w)'[^'\n]*'(?!\w)|`[^`]*`|“[^”]*”|‘[^’]*’|«[^»]*»/g, "<q>")
     // A bare document or media filename, such as one a library echoes back,
     // before a host rule reads it as a domain or its non-ASCII letters become
     // spaces. Model and code files (.onnx, .wasm, .js, .json) keep their
     // names, and a name at the end of a path is left for the path rule below.
-    .replace(/(?<![\\/\w.-])[^\s'"`()<>[\]\\/]*\.(?:pdf|docx?|odt|rtf|txt|csv|tsv|xlsx?|ods|pptx?|odp|epub|png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|svg|psd|mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|mp4|m4v|mov|webm|mkv|avi|srt|vtt|zip|eml)(?![\w-])/gi, "<file>")
+    .replace(bareFile, "<file>")
     // Any dotted host with a port or a path, an IPv4 address and localhost.
     .replace(/(?<![\w@])[\w-]+(?:\.[\w-]+)+(?::\d{1,5}\b(?!:\d)|\/)[^\s'"`)>\]]*/g, "<url>")
     .replace(/\d+(?:\.\d+){3,}(?::\d+)?|localhost\b(?::\d{1,5}\b)?(?:\/[^\s'"`)>\]]*)?/gi, "<url>")
     .replace(/[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|app|dev|ai|co|me|us|uk|de|fr|jp|cn|ru|info|biz|edu|gov|xyz|site|online|cloud|tech|page|link|ly|tv|gg|so|sh)\b(?:[:/][^\s'"`)>\]]*)?/gi, "<url>")
-    .replace(/"(?:[^"\\]|\\.)*"|(?<!\w)'[^'\n]*'(?!\w)|`[^`]*`|“[^”]*”|‘[^’]*’|«[^»]*»/g, "<q>")
     // Never join two runs by deleting what separated them.
     .replace(/[^\x20-\x7e]+/g, " ")
     .replace(/(?:[A-Za-z]:)?(?:[\\/][\w.@%+~-]+){2,}[\\/]?|\b[A-Za-z]:\\[^\s]*|~\/[^\s]*/g, "<path>")
     // A file a person picked, by its extension. Code and model files stay.
-    .replace(/[^\s'"`<>()[\]{},;]*\.(?:pdf|docx?|dotx|xlsx?|csv|tsv|txt|rtf|md|pptx?|odt|ods|odp|epub|eml|vcf|ics|zip|jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|svg|psd|dng|mp3|wav|m4a|aac|flac|ogg|oga|opus|aiff?|webm|mp4|mov|m4v|mkv|avi|srt|vtt)\b/gi, "<file>")
+    .replace(remainingFile, "<file>")
     .replace(/[0-9a-f]{8,}|\b[A-Za-z0-9+/_-]{24,}={0,2}/gi, "<id>")
     .replace(/\d{4,}/g, "#")
     .replace(/[\\"@]|:\/\//g, " ")

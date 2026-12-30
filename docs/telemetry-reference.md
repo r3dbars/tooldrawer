@@ -840,8 +840,8 @@ A chat prefill alone does not start the clock. Tools wait for the person. The cl
 | --- | --- | --- |
 | Every file drawer except Clean Audio | `file`, `drop`, `paste`, `sample`, `other` (handoff) | `first_result`: first shown result, else work completion |
 | Clean Audio | As drawers | `first_preview`: cleaned comparison ready to play |
-| Text to Speech | Each Generate: `text`, `sample`, `prefill` (unedited chat text) | `first_audio`: playback started, streamed or full take. `warm` means the engine was ready at Generate. |
-| Speech to Text | `file`, `drop`, `sample`, `mic`, `other` | `first_words`: first draft text in a multi-chunk run, else the final transcript. A clip longer than one chunk first drafts its opening 4 to 8 seconds. Empty and failed runs send nothing. `warm` means Moonshine was ready at the input, including after a background warm-up. A recording's clock starts at Stop. Its model loads during capture, so a load that finished before Stop counts as `warm`. A Retry after a failed recording keeps the clock from when Stop was pressed. |
+| Text to Speech | Each Generate: `text`, `sample`, `prefill` (unedited chat text) | `first_audio`: playback started, streamed or full take. `warm` means the engine was ready at Generate. Retrying before the first audio preserves the original start time and `warm` value. |
+| Speech to Text | `file`, `drop`, `sample`, `mic`, `other` | `first_words`: first draft text in a multi-chunk run, else the final transcript. A clip longer than one chunk first drafts its opening 4 to 8 seconds. A run that fails before any words appear sends no first result. A later failure does not undo a draft already shown. `warm` means Moonshine was ready at the input, including after a background warm-up. A recording's clock starts at Stop. Its model loads during capture, so a load that finished before Stop counts as `warm`. A Retry after a failed recording keeps the clock from when Stop was pressed. |
 | Any tool | — | `export_ready` when a saved file is the first result |
 
 Text to Speech continuity is on `td_run_finished` for `ready` and `cancelled` runs that streamed:

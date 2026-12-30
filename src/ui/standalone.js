@@ -5,7 +5,7 @@ import { invalidateModelNote } from "./model-note.js";
 import { deferModel } from "../tools/model-storage.js";
 import { boot } from "./boot.js";
 import { installModelStorage } from "./model-storage-entry.js";
-import { watchCode } from "./offline.js";
+import { modelRemoved, modelVersion, watchCode } from "./offline.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
 const entryPath = location.pathname;
@@ -177,11 +177,11 @@ installModelStorage({
       ? { fluxBeta: true, inspectFlux: (await import("../tools/flux-inventory.js")).inspectFlux }
       : {};
     const inUse = () => modelInUse(state, appEl);
-    const storage = createModelStorage({ ...options, inUse });
+    const storage = createModelStorage({ ...options, inUse, modelVersion, onChange: modelRemoved });
     return {
       listLocalModels: storage.listLocalModels,
-      async removeModel(id) {
-        const result = await storage.removeModel(id);
+      async removeModel(id, callbacks) {
+        const result = await storage.removeModel(id, callbacks);
         deferModel(id);
         invalidateModelNote(id);
         // Only release an idle engine. A full clear can discard finished audio.

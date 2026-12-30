@@ -1,8 +1,10 @@
 // The shell (src/ui/app.js and the modules it works with) and the tool panels it holds.
 import test from "node:test";
+import { registerHooks } from "node:module";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { parse } from "acorn";
+import { encodePng } from "../scripts/fixtures/encoders.mjs";
 import { REPO, privateFiles, read } from "./helpers.mjs";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
@@ -57,7 +59,17 @@ async function openShell(t) {
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: storage });
   }
-  return import("../src/ui/app.js"); // It reads the page when it loads.
+  // The shell reads its document once. Give boot and app the same fresh page per test.
+  const hooks = registerHooks({ resolve(id, context, next) {
+    const hit = next(id, context);
+    return /\/src\/ui\/(app|boot)\.js$/.test(hit.url)
+      ? { ...hit, url: hit.url + "?" + encodeURIComponent(t.name) }
+      : hit;
+  } });
+  t.after(() => hooks.deregister());
+  const shell = await import("../src/ui/app.js");
+  assert.equal(shell.appEl, document.getElementById("app"));
+  return shell;
 }
 
 test("a recording in progress keeps its tool open", async t => {
@@ -111,6 +123,56 @@ test("a recording in progress keeps its tool open", async t => {
   assert.equal(state.activeTab, "voice");
   for (const tool of state.mountedTools.values()) tool.dispose();
   state.mountedTools.clear();
+});
+
+test("image paste falls back to the extension only for missing or generic types", async t => {
+  const { state } = await openShell(t);
+  location.pathname = "/cutout";
+  const opened = [];
+  state.mountedTools.set("cutout", { acceptFiles: (files, { via }) => opened.push({ files, via }) });
+  t.after(() => state.mountedTools.delete("cutout"));
+  let paste;
+  window.addEventListener = (type, run) => { if (type === "paste") paste = run; };
+  const { boot } = await import("../src/ui/boot.js");
+  await boot(null, { syncPage() {} });
+
+  const png = encodePng(32, 16, Buffer.alloc(32 * 16 * 4, 180));
+  const notes = new File(["notes"], "notes.png", { type: "text/plain" });
+  const send = (...files) => {
+    const preventDefault = t.mock.fn();
+    paste({ target: document.body, clipboardData: { files }, preventDefault });
+    return preventDefault.mock.callCount();
+  };
+  assert.equal(send(notes, new File(["text"], "photo.png.txt")), 0);
+  for (const photo of [
+    new File([png], "Sketch.PnG"),
+    new File([png], "copy.png", { type: "application/octet-stream" }),
+    new File([png], "clipboard", { type: "image/png" }),
+  ]) {
+    assert.equal(send(notes, photo), 1, photo.name);
+    assert.equal(opened.length, 1);
+    const { files, via } = opened.pop();
+    assert.equal(via, "paste");
+    assert.equal(files.length, 1);
+    assert.equal(files[0], photo);
+  }
+
+  const photo = new File([png], "copy.PNG", { type: "application/octet-stream" });
+  const editor = { closest: s => s.includes("[contenteditable]") && editor };
+  for (const event of [
+    { target: { nodeType: 3, parentElement: editor } },
+    { target: { closest: s => s.includes("select") } },
+    { target: document.body, defaultPrevented: true },
+  ]) paste({ ...event, clipboardData: { files: [photo] }, preventDefault: assert.fail });
+  assert.equal(opened.length, 0);
+
+  const gif = new File(["GIF89a"], "tile.gif", { type: "image/gif" });
+  state.mountedTools.set("upscale", state.mountedTools.get("cutout"));
+  state.activeTab = "upscale";
+  t.after(() => { state.activeTab = "cutout"; state.mountedTools.delete("upscale"); });
+  assert.equal(send(gif), 0);
+  assert.equal(send(gif, photo), 1);
+  assert.deepEqual(opened.pop().files, [photo]);
 });
 
 test("copying without the clipboard API leaves the keyboard on the button", async t => {

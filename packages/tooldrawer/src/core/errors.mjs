@@ -21,6 +21,7 @@ export const CODES = Object.freeze({
   server_error: EXIT_CODES.ERROR,
   model_error: EXIT_CODES.ERROR,
   inference_failed: EXIT_CODES.ERROR,
+  output_changed: EXIT_CODES.ERROR,
   error: EXIT_CODES.ERROR,
 });
 

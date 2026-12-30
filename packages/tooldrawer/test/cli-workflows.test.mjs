@@ -154,12 +154,49 @@ describe("saved results", () => {
     });
   }
 
+  it("identify-speakers keeps mixed --speaker and --speakers names in command-line order", async t => {
+    const tool = t.mock.method(globalThis, "standIn");
+    const { code, stdout } = await run([
+      ...saved["identify-speakers"], "--offline", "--json",
+      "--speaker", " Host ", "--speakers=Guest, , Analyst", "--speaker=Lee, Jr.", "--speakers", "Reporter",
+    ]);
+    assert.equal(code, 0, stdout);
+    assert.deepEqual(tool.mock.calls[0].arguments[1].speakerNames, ["Host", "Guest", "Analyst", "Lee, Jr.", "Reporter"]);
+  });
+
+  it("identify-speakers keeps default labels for blank names and treats the file after -- as a path", async t => {
+    const tool = t.mock.method(globalThis, "standIn");
+    const { code, stdout } = await run([
+      "identify-speakers", "--offline", "--json", "--speakers", " , ", "--speaker=", "--", "--speaker=call.wav",
+    ]);
+    assert.equal(code, 0, stdout);
+    const options = tool.mock.calls[0].arguments[1];
+    assert.equal(options.speakerNames, undefined);
+    assert.equal(options.inputPath, "--speaker=call.wav");
+  });
+
   it("keeps the transcript in the reply when nothing was saved", async () => {
     const { body } = await json(["transcribe", "memo.wav", "--json"]);
     assert.equal(body.text, LONG);
     assert.equal(body.srt, LONG);
     assert.equal(body.path, null);
     assertMatchesSchema("transcribe", body);
+  });
+
+  it("find-moments --quiet prints only the saved report path and preserves --json", async (t) => {
+    const path = "/out/board notes.json";
+    t.mock.method(globalThis, "standIn", (name, { outputPath, onProgress }) => {
+      onProgress?.("Indexing video frames");
+      return { ...RESULTS[name], outputPath: outputPath ? path : null };
+    });
+    const search = ["find-moments", "demo.mp4", "-q", "whiteboard", "--offline"];
+    const save = [...search, "-o", "board notes"];
+    assert.deepEqual(await run(["--quiet", ...save]), { code: 0, stdout: path + "\n", stderr: "" });
+    assert.match((await run([...search, "--quiet"])).stdout, /^#1 /);
+    const receipt = await json([...save, "--quiet", "--json"]);
+    assert.equal(receipt.stderr, "");
+    assert.equal(receipt.body.path, path);
+    assert.equal(receipt.stdout, (await json([...save, "--json"])).stdout);
   });
 
   it("still prints the transcript to people", async () => {

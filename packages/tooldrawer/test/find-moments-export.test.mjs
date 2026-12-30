@@ -57,6 +57,9 @@ test("cached highlights export the ranked frames, including the last displayed f
     });
     assert.equal(result.indexCached, true);
     const saved = JSON.parse(await readFile(result.outputPath, "utf8"));
+    for (const file of [...saved.exportedClips ?? [], ...saved.thumbnails ?? []]) {
+      assert.equal(file.sha256, sha256(await readFile(file.path)));
+    }
     assert.deepEqual(saved.moments, result.moments);
     assert.equal(saved.chapters, result.chapters);
     return saved;

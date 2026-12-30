@@ -28,7 +28,7 @@ export function registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("upscale", async ({ full, ...args }, { signal, onProgress }) => {
-      return enqueueInference(async () => toolReply("upscale", await jobs.run("upscale", args, { signal, onProgress }), "image/png", { full }), signal);
+      return enqueueInference(async () => toolReply("upscale", await jobs.run("upscale", args, { signal, onProgress }), "image/png", { full, signal }), signal);
     }),
   );
 }

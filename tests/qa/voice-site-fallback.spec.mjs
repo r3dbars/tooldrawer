@@ -232,7 +232,7 @@ test("@voice site device preview reopens from the offline build", async ({ baseU
     expect(fetched).toBe(0);
     // Install the real app shell without asking for a speech model.
     expect(await page.evaluate(async path => {
-      await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.register("/sw.js?manual");
       await navigator.serviceWorker.ready;
       for (const key of await caches.keys()) {
         if (!key.startsWith("td-offline-")) continue;

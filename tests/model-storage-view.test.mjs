@@ -106,6 +106,22 @@ test("failed, incomplete and unverifiable removal never claim success or leak er
   assert.ok(action("Check again"));
 });
 
+test("leaving storage cancels a removal still waiting for a busy tool", async t => {
+  const gate = Promise.withResolvers();
+  let signal;
+  const { action, dispose } = setup(t, async () => [ready], async (_, options) => {
+    signal = options.signal;
+    await gate.promise;
+  });
+  await tick();
+  action("Remove Sketch").onclick();
+  const pending = action("Remove model Sketch").onclick();
+  dispose();
+  assert.ok(signal.aborted);
+  gate.resolve();
+  await pending;
+});
+
 test("retry recovers from unavailable inventory and unmount ignores late results", async t => {
   let count = 0;
   const { root, action, dispose } = setup(t, async () => {
@@ -196,6 +212,65 @@ test("mixed inventory respects per-entry restrictions and leaves Clear cache int
   dispose();
   events.dispatchEvent(new Event("click"));
   assert.equal(clears, 2);
+});
+
+test("Saved models cannot reopen while Clear cache is asking or deleting", async t => {
+  const { root, events } = website(t);
+  const clear = document.getElementById("clearCacheBtn");
+  let saved = [ready];
+  const dispose = installModelStorage({ listLocalModels: async () => saved });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  assert.match(details.textContent, /Sketch/);
+  events.dispatchEvent(new Event("click"));
+  for (const state of ["hidden", "disabled"]) {
+    clear[state] = true;
+    details.open = true;
+    await details.ontoggle();
+    assert.equal(details.open, false);
+    assert.doesNotMatch(details.textContent, /Sketch/);
+    clear[state] = false;
+  }
+  saved = [];
+  details.open = true;
+  await details.ontoggle();
+  assert.match(details.textContent, /No models saved/);
+  dispose();
+});
+
+test("another tab clearing the cache invalidates removal even if the same model returns", async t => {
+  const { root } = website(t);
+  const channel = {};
+  globalThis.window = new EventTarget();
+  window.self = window.top = window;
+  globalThis.isSecureContext = true;
+  navigator.serviceWorker = {};
+  t.after(() => { delete globalThis.window; delete globalThis.isSecureContext; delete navigator.serviceWorker; });
+  t.mock.method(globalThis, "BroadcastChannel", function () { return channel; });
+  t.mock.method(globalThis, "PerformanceObserver", function () { return { observe() {} }; });
+  const { watchCode } = await import("../src/ui/offline.js?storage");
+  watchCode();
+  const saved = new Map([[ready.id, ready]]);
+  const dispose = installModelStorage({
+    listLocalModels: async () => [...saved.values()],
+    removeModel: async id => saved.delete(id),
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  root.find("button", "Remove Sketch").onclick();
+  const stale = root.find("button", "Remove model Sketch");
+  channel.onmessage({ data: [] });
+  assert.equal(details.open, true);
+  saved.clear();
+  channel.onmessage({ data: { forget: true } });
+  saved.set(ready.id, { ...ready });
+  await stale.onclick();
+  assert.ok(saved.has(ready.id));
+  assert.equal(details.open, false);
+  assert.doesNotMatch(details.textContent, /Sketch/);
+  dispose();
 });
 
 test("disposing while the website chunk loads skips inventory entirely", async t => {

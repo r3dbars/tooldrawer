@@ -424,7 +424,7 @@ export async function findMoments({
   else if (trimmedQuery) mode = "query";
   else if (highlights) mode = "highlights";
 
-  const jsonOutputPath = outputPath
+  const jsonOutputPath = outputPath != null
     ? await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "json", "-moments"), { overwrite, inputPaths })
     : null;
   const clipsDir = exportClipsDir ? localPath(exportClipsDir) : null;
@@ -658,7 +658,7 @@ export async function findMoments({
           overwrite, signal, stage, inputPaths, seek: seeks.get(m.start), hasAudio: probe.hasAudio,
         });
         m.clipPath = saved.path;
-        exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
+        exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes, sha256: saved.sha256 });
       }
     }
 
@@ -672,7 +672,7 @@ export async function findMoments({
         const thumbOut = join(thumbsDir, name);
         const saved = await exportMomentThumbnail(input, thumbOut, seeks.get(m.peakSec), { overwrite, signal, stage, inputPaths });
         m.thumbnailPath = saved.path;
-        thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
+        thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes, sha256: saved.sha256 });
       }
     }
 

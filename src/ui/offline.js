@@ -7,6 +7,19 @@ import { ownedBuckets, sampleBucket } from "../tools/model-storage.js";
 const code = new Set();
 let ready, cleared = false, timer, listening = false, sending, channel, generation = 0;
 
+// An identical reinstall must not be deleted by an old confirmation in another tab.
+const versions = new Map();
+const modelKey = id => id === "add-captions" ? "edit-video" : id;
+export function modelVersion(id) {
+  const key = modelKey(id);
+  if (!versions.has(key)) versions.set(key, Symbol());
+  return versions.get(key);
+}
+export function modelRemoved(id) {
+  versions.delete(modelKey(id));
+  try { channel?.postMessage({ removedModel: id }); } catch {}
+}
+
 // A paused tab can resume with a positive has() from before Clear cache.
 // Do not reopen that bucket just to check the model line.
 export async function savedCache(name) {
@@ -27,6 +40,7 @@ export async function stillSaved(model) {
 }
 
 function reset() {
+  versions.clear();
   generation++;
   ready = undefined;
   clearTimeout(timer);
@@ -55,7 +69,7 @@ async function send() {
       if (ready === model) ready = undefined;
       return;
     }
-    if (ready !== model) return;
+    if (ready !== model || !navigator.onLine) return;
     const workers = navigator.serviceWorker;
     if (!listening) {
       listening = true;
@@ -66,15 +80,18 @@ async function send() {
     // the models. Let the installer verify the request after the script arrives.
     // Keep the installed address on upgrades so older tabs don't switch it back.
     const site = await workers.getRegistration("/");
-    if (ready !== model) return;
     const path = site?.active?.scriptURL === location.origin + "/sw.js" ? "/sw.js" : "/sw.js?auto";
+    // A missed clear can turn a legacy update into a first install.
+    if (path === "/sw.js" && !await stillSaved(model) && ready === model) ready = undefined;
+    if (ready !== model || !navigator.onLine) return;
     const registration = await workers.register(path, { updateViaCache: "none" });
     registration?.installing?.postMessage({ installModel: ready === model ? model : null });
-    // Not awaited: after an install that failed, nothing is ever ready.
-    // The path only. A question mark part or a # part can hold somebody's words.
-    workers.ready.then(({ active }) => {
-      if (ready === model) active.postMessage({ keep: [...code], page: location.pathname, model });
-    });
+    // ready can stay pending after a failed install or still name an old registration
+    // after Clear cache. If this one isn't active yet, controllerchange retries the save.
+    workers.ready.then(() => {
+      // The path only. A question mark part or a # part can hold somebody's words.
+      if (ready === model) registration.active?.postMessage({ keep: [...code], page: location.pathname, model });
+    }).catch(() => {}); // The worker can become redundant before postMessage.
   } catch { /* Private windows and full disks refuse this. The tool works as before. */ }
 }
 
@@ -86,7 +103,12 @@ export function watchCode() {
   window.addEventListener("online", later);
   try {
     channel = new BroadcastChannel(CODE_CHANNEL);
-    channel.onmessage = event => event.data?.forget ? reset() : add(event.data);
+    channel.onmessage = event => {
+      if (event.data?.removedModel) return versions.delete(modelKey(event.data.removedModel));
+      if (!event.data?.forget) return add(event.data);
+      reset();
+      document.dispatchEvent(new Event("td-cache-cleared"));
+    };
     new PerformanceObserver(list => add(list.getEntries().map(e => e.name))).observe({ type: "resource", buffered: true });
   } catch { /* An older browser. */ }
 }
@@ -123,7 +145,12 @@ export async function forgetOffline() {
   if (site?.active) await soon(new Promise(resolve => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = resolve;
-    site.active.postMessage({ forget: true }, [port2]);
+    try { site.active.postMessage({ forget: true }, [port2]); }
+    catch (error) {
+      port1.close();
+      if (error.name !== "InvalidStateError") throw error;
+      resolve(); // Still unregister and wipe.
+    }
   }));
   await soon(site?.unregister());
   await wipe();

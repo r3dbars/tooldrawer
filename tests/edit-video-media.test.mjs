@@ -1,9 +1,9 @@
 // Reading and saving in Edit Video, on the numbered videos of numbered-video.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { VideoSample } from "mediabunny";
+import { Input, Output, VideoSample } from "mediabunny";
 import { clearSaved, exportVideo, lookTimes, openVideo, planReads, protectScenes, sceneChanges, speech } from "../src/tools/edit-video/media.js";
-import { FPS, RATE, fake, privateStorage, read, resetFake, settle, video } from "./numbered-video.mjs";
+import { FPS, NumberedCanvas, RATE, drawNumber, fake, privateStorage, read, resetFake, settle, video } from "./numbered-video.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what}: ${actual} is not within ${slack} of ${expected}`);
 const save = async (file, kept, options) => {
@@ -111,6 +111,73 @@ test("cancelling stops at once, rejects with the reason and releases every frame
   assert.equal(fake.open, 0);
   await assert.rejects(exportVideo(file, [[0, 8]], { signal: controller.signal }), error => error === reason);
 });
+
+const captionSteps = ["last frame", "finalization", "readback", "validation", "completion"];
+for (const [index, cancelAt] of captionSteps.entries()) {
+  test(`caption export stops on cancellation (${cancelAt}) and can be retried`, async t => {
+    const seconds = 5 / FPS, file = await video({ seconds, sound: false });
+    const controller = new AbortController(), reason = new Error("Cancelled"), steps = [];
+    const step = name => {
+      steps.push(name);
+      if (name === cancelAt) controller.abort(reason);
+    };
+    const finalize = Output.prototype.finalize;
+    t.mock.method(Output.prototype, "finalize", function(...args) {
+      const pending = finalize.apply(this, args);
+      step("finalization");
+      return pending;
+    });
+    // The storage stand-in reads the bytes from this map in getFile().
+    const files = privateStorage(t);
+    t.mock.method(files, "get", name => {
+      step("readback");
+      return Map.prototype.get.call(files, name);
+    });
+    // Only the track lookup after readback checks the saved file.
+    let last, beforeRelease;
+    const getTrack = Input.prototype.getPrimaryVideoTrack;
+    t.mock.method(Input.prototype, "getPrimaryVideoTrack", function(...args) {
+      if (steps.at(-1) === "readback") {
+        step("validation");
+        if (cancelAt === "validation" && !beforeRelease) {
+          beforeRelease = settle().then(async () => [last, files.size, (await navigator.locks.query()).held.length]);
+          return beforeRelease.then(() => null);
+        }
+      }
+      return getTrack.apply(this, args);
+    });
+    globalThis.OffscreenCanvas = NumberedCanvas;
+    t.after(() => { delete globalThis.OffscreenCanvas; });
+    t.mock.method(VideoSample.prototype, "draw", drawNumber);
+    const render = signal => exportVideo(file, [[0, seconds]], {
+      signal,
+      overlay({ canvas }) {
+        if (canvas.number === 4) step("last frame");
+        canvas.number += 100;
+      },
+      onProgress(fraction) {
+        last = fraction;
+        if (signal?.aborted) steps.push("progress after cancel");
+        if (fraction === 1) step("completion");
+      },
+    });
+
+    await assert.rejects(render(controller.signal), error => error === reason);
+    if (cancelAt === "validation") assert.deepEqual(await beforeRelease, [0.99, 0, 0]);
+    assert.deepEqual(steps, captionSteps.slice(0, index + 1));
+    assert.equal(files.size, 0);
+    assert.deepEqual((await navigator.locks.query()).held, []);
+    await settle();
+    assert.equal(fake.open, 0);
+
+    steps.length = 0;
+    const result = await render();
+    assert.deepEqual(steps, captionSteps);
+    const { frames } = await read(result.blob);
+    assert.deepEqual(frames.map(frame => frame.id), [100, 101, 102, 103, 104]);
+    await clearSaved(result.scratch);
+  });
+}
 
 test("a broken picture or encoder fails the save and leaves nothing open", async () => {
   const file = await video(), damaged = { plain: true, code: "decode_failed", message: "Part of this video is damaged, so it can't be saved. Try another copy." };

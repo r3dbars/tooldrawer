@@ -52,9 +52,9 @@ export function packManifestModule(subset) {
   return `export default (${expandManifest})(${JSON.stringify(packed)})`;
 }
 
-// boot.js only resolves a task-page pathname to a tool id and never displays
-// the link text in SEARCH_PATHS. Group paths by tool id for chat builds.
-export function packSearchPathsModule(searchPaths) {
+// The app and chat need task routes, but only the Worker and guides render
+// their link text. The website also uses the original sample landing rule.
+export function packSearchPathsModule(searchPaths, exampleLanding) {
   const groups = Object.create(null);
   for (const [route, [id]] of Object.entries(searchPaths)) {
     if (!route.startsWith("/") || route.includes("|")) {
@@ -67,7 +67,8 @@ export function packSearchPathsModule(searchPaths) {
     `const M = Object.create(null);\n` +
     `for (const [id, paths] of Object.entries(${JSON.stringify(packed)}))\n` +
     `  for (const p of paths.split("|")) M["/" + p] = id;\n` +
-    `export const searchPageTool = pathname => M[String(pathname || "").replace(/\\/+$/, "").toLowerCase()];\n`
+    `export const searchPageTool = pathname => M[String(pathname || "").replace(/\\/+$/, "").toLowerCase()];\n` +
+    (exampleLanding ? `export const exampleLanding = ${exampleLanding};\n` : "")
   );
 }
 
