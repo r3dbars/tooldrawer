@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { VIDEO_ASSETS } from "../../../src/tools/edit-video/assets.js";
-import { clearCache, findCachedAsset, listCache } from "../src/core/assets.mjs";
+import { clearCache, findCachedAsset, inspectCachedAsset, listCache } from "../src/core/assets.mjs";
 import { formatDoctor, runDoctor } from "../src/core/doctor.mjs";
 import { sha256 } from "../src/core/io.mjs";
 import { prepareCache } from "../src/core/prepare.mjs";
@@ -154,7 +154,7 @@ test("cache prepare edit-video saves every listed file", async t => {
   await assert.rejects(prepareCache("edit-video", { voice: "heart" }), /voice/);
 });
 
-test("doctor looks for Edit Video's files by size and never says it verified them", async t => {
+test("doctor distinguishes a quick Edit Video size check from offline verification", async t => {
   const { dir, body, digest } = await sandbox(t);
   await writeFile(join(dir, digest + ".bin"), Buffer.alloc(body.length));
   assert.equal((await findCachedAsset(NANO, FILE, { sizeOnly: true })).sha256, digest);
@@ -162,21 +162,45 @@ test("doctor looks for Edit Video's files by size and never says it verified the
 
   const isVideo = key => VIDEO_FILES.some(([k]) => k === key);
   const seen = [];
-  const run = (videoFound, over) => runDoctor({
-    offline: true, reframeStatus: async () => ({ files: [] }), cacheDir: dir, nodeVersion: "24.0.0", platform: "darwin", arch: "arm64", globalInstall: false,
-    findAsset: async (key, file, options) => {
-      if (!isVideo(key)) return { path: file };
+  const fetch = t.mock.fn(async () => { throw new TypeError("fetch failed"); });
+  const run = ({ offline = false, readOnly = false, missingVideo = false } = {}) => runDoctor({
+    offline, readOnly, fetch, reframeStatus: async () => ({ files: [] }), cacheDir: dir,
+    nodeVersion: "24.0.0", platform: "darwin", arch: "arm64", globalInstall: false,
+    inspectAsset: async (key, file, options) => {
+      if (!isVideo(key)) return { status: "verified" };
       seen.push(options.sizeOnly);
-      return videoFound ? { path: file } : null;
-    }, ...over });
-  const ready = await run(true);
+      if (missingVideo) return { status: "missing" };
+      if (key === NANO && file === FILE) return inspectCachedAsset(key, file, options);
+      return { status: options.sizeOnly ? "found" : "verified" };
+    },
+  });
+  const ready = await run();
   assert.deepEqual(seen, Array(21).fill(true));
   assert.deepEqual(ready.checks.models.tools.find(({ tool }) => tool === "edit-video"),
     { tool: "edit-video", model: null, status: "ready", files: 21, verified: null, found: 21 });
   assert.match(formatDoctor(ready), /edit-video: 21 of 21 model files found \(hashes are checked when it runs\)/);
 
-  // Only Edit Video is missing, and its files are not on the model host.
-  const missing = await run(false, { offline: false, fetch: async () => { throw new TypeError("fetch failed"); } });
+  seen.length = 0;
+  const requests = fetch.mock.callCount();
+  const damaged = await run({ offline: true });
+  assert.deepEqual(seen, Array(21).fill(false));
+  assert.deepEqual(damaged.checks.models.tools.find(({ tool }) => tool === "edit-video"),
+    { tool: "edit-video", model: null, status: "corrupt", files: 21, verified: 20, corrupt: 1 });
+  assert.match(formatDoctor(damaged), /edit-video: 1 of 21 model files failed an integrity check/);
+
+  const readOnly = await run({ readOnly: true });
+  assert.equal(readOnly.checks.models.tools.find(({ tool }) => tool === "edit-video").status, "corrupt");
+  assert.deepEqual(await readFile(join(dir, digest + ".bin")), Buffer.alloc(body.length));
+
+  await writeFile(join(dir, digest + ".bin"), body);
+  const repaired = await run({ offline: true });
+  assert.deepEqual(repaired.checks.models.tools.find(({ tool }) => tool === "edit-video"),
+    { tool: "edit-video", model: null, status: "ready", files: 21, verified: 21 });
+  assert.match(formatDoctor(repaired), /edit-video: 21 of 21 model files verified/);
+  assert.equal(fetch.mock.callCount(), requests, "offline checks never contact the network");
+
+  // Missing video files come from their publishers, not the model host.
+  const missing = await run({ missingVideo: true });
   assert.equal(missing.ok, true);
   assert.equal(missing.checks.network.status, "warn");
   assert.match(formatDoctor(missing), /edit-video: 0 of 21 model files found in the cache\. Run `tooldrawer cache prepare edit-video` .*about 580 MB/);
