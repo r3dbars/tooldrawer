@@ -53,6 +53,16 @@ describe("upscale base", () => {
     }
   });
 
+  it("leaves no RGB behind fully clear pixels in the enlarged PNG", async () => {
+    const source = image(8, 8, (x, y) => x >= 2 && x < 6 && y >= 2 && y < 6 ? [240, 120, 30, 255] : [0, 0, 0, 0]);
+    const base = await enlargeBase(source);
+    const png = await sharp(base, { raw: { width: 32, height: 32, channels: 4 } }).png().toBuffer();
+    const rgba = await sharp(png).raw().toBuffer();
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (!rgba[i + 3]) assert.equal(rgba.readUInt32LE(i), 0);
+    }
+  });
+
   it("packs every enlarged row without a gap or a padded tail", async () => {
     // Repeating a one-pixel column should give the same RGBA pattern on
     // each row, even when the row size is very different from the padding.
