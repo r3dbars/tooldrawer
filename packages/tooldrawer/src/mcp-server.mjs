@@ -7,6 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { addAbortListener } from "node:events";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -124,7 +125,7 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
   };
   let seconds = 0;
   const progressToken = _meta?.progressToken;
-  let timer;
+  let timer, cancellation;
   const stopProgress = () => {
     clearInterval(timer);
     timer = undefined;
@@ -136,7 +137,7 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
         sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
           .catch(() => {}); // The client has gone. The call itself reports that.
       }, PROGRESS_MS);
-      signal?.addEventListener("abort", stopProgress, { once: true });
+      if (signal) cancellation = addAbortListener(signal, stopProgress);
     }
     // Stop progress immediately on cancellation, but let the worker finish
     // before releasing the queue. Only a late success becomes a cancellation.
@@ -153,10 +154,8 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
     if (signal?.aborted && err === signal.reason) throw new DOMException("Call cancelled.", "AbortError");
     throw err;
   } finally {
-    if (timer !== undefined) {
-      signal?.removeEventListener("abort", stopProgress);
-      stopProgress();
-    }
+    cancellation?.[Symbol.dispose]();
+    if (timer !== undefined) stopProgress();
   }
 }
 

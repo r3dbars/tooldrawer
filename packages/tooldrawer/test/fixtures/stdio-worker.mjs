@@ -2,12 +2,22 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { LOAD } from "../../src/core/batch-execute.mjs";
+import { writeOutputFile } from "../../src/core/io.mjs";
 
 globalThis.fetch = async () => { throw Error("Unexpected network access"); };
 
 let late;
-LOAD.transcribe = async () => async ({ inputPath, signal, onProgress, offline }) => {
+LOAD.transcribe = async () => async ({ inputPath, outputPath, overwrite, signal, onProgress, offline }) => {
   if (!offline) throw Error("Expected offline input");
+  if (outputPath) {
+    return writeOutputFile(outputPath, "New transcript", {
+      overwrite, signal,
+      beforeCommit() {
+        onProgress({ message: "Staged" });
+        return once(signal, "abort");
+      },
+    });
+  }
   if (inputPath === "blocked.wav") {
     onProgress({ message: String(process.pid) });
     // Synchronous work prevents both the SIGTERM and disconnect handlers running.

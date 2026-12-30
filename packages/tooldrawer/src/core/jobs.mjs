@@ -41,7 +41,9 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
         clearTimeout(force);
         resolve();
       });
-      worker.kill();
+      // On Windows kill() terminates the worker without running its handlers.
+      if (process.platform !== "win32") worker.kill();
+      else if (worker.connected) worker.disconnect();
     });
   }
 
