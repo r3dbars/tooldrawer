@@ -1,8 +1,40 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import childProcess, { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { createJobs } from "../src/core/jobs.mjs";
+
+test("a queued job gets a new worker when exit precedes IPC disconnect", async t => {
+  const fork = t.mock.method(childProcess, "fork", () => Object.assign(new EventEmitter(), {
+    connected: true, exitCode: null, signalCode: null,
+    ref() {}, unref() {}, channel: { ref() {}, unref() {} },
+    send({ options }) {
+      if (options.inputPath === "next.wav") {
+        this.emit("message", { result: { text: "The ferry leaves at noon." }, notes: { row: {} } });
+      }
+    },
+    kill() { this.emit("exit", 0, null); },
+  }));
+  syncBuiltinESMExports();
+  t.after(() => { fork.mock.restore(); syncBuiltinESMExports(); });
+
+  const jobs = createJobs();
+  t.after(jobs.stop);
+  const transcribe = inputPath => jobs.run("transcribe", { inputPath, offline: true });
+  for (const [exitCode, signalCode] of [[23, null], [null, "SIGKILL"]]) {
+    const first = transcribe("interview.wav");
+    const queued = first.catch(() => transcribe("next.wav"));
+    const worker = fork.mock.calls.at(-1).result;
+    Object.assign(worker, { exitCode, signalCode });
+    worker.send = () => assert.fail("sent the queued job to the exited worker");
+    worker.emit("exit", exitCode, signalCode);
+    await assert.rejects(first, { errCode: "worker_crashed" });
+    assert.equal((await queued).text, "The ferry leaves at noon.");
+  }
+  assert.equal(fork.mock.callCount(), 3, "reuse the healthy replacement until it exits");
+});
 
 function session(t) {
   const mock = new URL("./fixtures/stdio-worker.mjs", import.meta.url);

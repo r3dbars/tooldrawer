@@ -16,6 +16,8 @@ export const IDLE_MS = 2 * 60_000;
 // A call that was cut short is often repeated. Keep its finished pieces longer.
 export const REPEAT_MS = 10 * 60_000;
 
+const exited = worker => worker.exitCode !== null || worker.signalCode !== null;
+
 function rebuilt({ name, message, stack, ...rest }) {
   const error = name === "ToolError" ? new ToolError(message, rest) : new Error(message);
   return Object.assign(error, rest, { name });
@@ -32,7 +34,7 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
     stopped?.();
     const worker = child;
     child = undefined;
-    if (!worker || worker.exitCode !== null || worker.signalCode !== null) return;
+    if (!worker || exited(worker)) return;
     return new Promise(resolve => {
       // A blocked event loop cannot handle SIGTERM or IPC disconnect.
       // Leave time to reap it before the server's two-second deadline.
@@ -50,7 +52,8 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
   async function run(tool, options, { signal, onProgress } = {}) {
     signal?.throwIfAborted();
     clearTimeout(idle);
-    if (!child?.connected) {
+    // Exit can precede IPC disconnect. A queued job would miss that exit and wait forever.
+    if (!child?.connected || exited(child)) {
       // Node flags carry over, such as --use-system-ca: the child does the downloads.
       child = fork(WORKER, [], { serialization: "advanced", stdio: ["ignore", 2, 2, "ipc"], windowsHide: true });
       child.on("error", () => {});
