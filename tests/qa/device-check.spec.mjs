@@ -75,18 +75,20 @@ for (const width of [320, 1280]) {
   });
 }
 
-test("@edit-video device check: a video that arrives early waits, and Cancel and another try are not asked again", async ({ page }) => {
+test("@edit-video device check: a video added before a choice starts nothing, and Cancel and another try are not asked again", async ({ page }) => {
   const { models, panel, offer, choose, key } = await open(page, () => {
     Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
   }, waits);
   await expect(key("Try anyway")).toBeVisible();
-  await panel.locator('input[type="file"]').setInputFiles({ name: "garden.mp4", mimeType: "video/mp4", buffer: Buffer.from("made up") });
+  // The sample comes with its words. Only a real video asks for the model.
+  const add = () => panel.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+  await add();
   await expect(key("Try anyway")).toBeFocused();
   expect(models).toEqual([]);
   await key("Try anyway").click();
   for (let round = 1; round <= 2; round++) {
     const asked = () => models.filter(url => !/edit-video-local/.test(url)).length, before = asked();
-    await key("Try a sample").click();
+    await add();
     await expect.poll(asked, "the job asks for its model only now").toBeGreaterThan(before);
     await key("Cancel").click();
     await expect(key("Cancel")).toBeHidden();
