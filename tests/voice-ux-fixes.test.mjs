@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { deferredClipboard } from "./deferred-clipboard.mjs";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 import { KOKORO_VOICES } from "../src/tools/voice.js";
 import { PHONON_VOICES } from "../src/tools/phonon-voices.js";
@@ -122,6 +123,26 @@ test("pending WAV and Copy actions accept one tap each and release on a new scri
   pending.resolve(true);
   await flush();
   for (const button of [save, copy]) assert.equal(button.classList.contains("done"), false);
+});
+
+test("replacing a script cancels the old Copy fallback without unlocking the new one", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+  const copy = container.querySelector("#v-copyBtn");
+  tool.applyInput({ text: "Meet at noon." });
+  copy.click();
+  tool.applyInput({ text: "Meet at six." });
+  copy.click();
+  assert.deepEqual(writes.map(w => w.text), ["Meet at noon.", "Meet at six."]);
+  writes[0].reject(new Error("Blocked"));
+  await flush();
+  assert.deepEqual(fallbacks, []);
+  assert.equal(container.querySelector("#v-err").hidden, true);
+  assert.equal(copy.disabled, true);
+  writes[1].reject(new Error("Blocked"));
+  await flush();
+  assert.deepEqual(fallbacks, ["Meet at six."]);
+  assert.equal(copy.classList.contains("done"), true);
 });
 
 test("copy retry clears only its own error, keeping a separate WAV warning", async t => {
@@ -332,4 +353,36 @@ test("a script in another language gets the English-only note, and Play and Save
   assert.equal(container.querySelector("#v-wavBtn").disabled, false);
   tool.applyInput({ text: "We flew from Los Angeles to Las Vegas, then drove to El Paso and Santa Fe." });
   assert.equal(note.hidden, true);
+});
+
+test("a late copy refusal leaves focus on the newly chosen control", async t => {
+  const { container, tool } = createVoiceHarness(t, { chat: true });
+  const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+  tool.applyInput({ text: "Meet at noon." });
+  container.querySelector("#v-copyBtn").click();
+  const next = container.querySelector("#v-wavBtn");
+  document.activeElement = next;
+  writes[0].reject(new Error("Blocked"));
+  await flush();
+  assert.equal(document.activeElement, next);
+  assert.deepEqual(fallbacks, []);
+});
+
+test("replacing a script during speed conversion discards the pending WAV", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  const save = container.querySelector("#v-wavBtn"), speed = container.querySelector("#v-speed");
+  let saves = 0;
+  setHostSave(async () => { saves++; return true; });
+  tool.applyInput({ text: "Please meet at the dock." });
+  save.click();
+  await flush();
+  assert.equal(saves, 1);
+  speed.value = "1.25";
+  speed.onchange();
+  save.click();
+  assert.equal(save.disabled, true);
+  tool.applyInput({ text: "Meet by the station instead." });
+  await flush();
+  assert.equal(saves, 1);
+  assert.equal(save.disabled, false);
 });

@@ -72,7 +72,15 @@ test("a voice handoff uses the latest audit mark for the original draft and its 
   query = "?td_probe=audit&td_qa_run=first12345";
   await panel[".browser"].child.onclick();
   assert.equal(opened, "");
-  assert.equal(panel[".browser"].copy.textContent, "Copy text");
+  const copy = panel[".browser"].copy;
+  assert.equal(copy.textContent, "Copy text");
+  let refuse;
+  swap(t, "navigator", { clipboard: { writeText: () => new Promise((_, reject) => { refuse = reject; }) } });
+  const copying = copy.onclick();
+  panel.hidden = true;
+  refuse(new Error("Blocked"));
+  await copying;
+  assert.equal(copy.textContent, "Copy text");
   assert.equal(panel[".browser"].child.href, "https://tooldrawer.app/voice?voice=am_michael&td_probe=audit&td_qa_run=first12345");
 });
 

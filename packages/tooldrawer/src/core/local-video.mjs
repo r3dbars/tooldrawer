@@ -186,7 +186,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
       if (captions?.scenes?.at(-1)?.end > duration + 0.1) throw layoutError("The layout extends past this video.");
       if (captions?.previewStart >= duration) throw inputError("Preview starts after the video ends.");
       if (captions?.timings) {
-        try { return readWordTimes(captions.timings, duration); }
+        try { return readWordTimes(captions.timings, duration, captions.fromVtt); }
         catch { throw timingError(); }
       }
       if (tool !== "reframe-video" && !analysis && !audioStream) {

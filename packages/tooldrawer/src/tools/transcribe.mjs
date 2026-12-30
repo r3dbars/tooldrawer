@@ -9,6 +9,7 @@ import { finishedPieces } from "../core/finished.mjs";
 import { SPEECH_CPU } from "../core/speech-cpu.mjs";
 import { noSpeechWarning } from "../core/speech-warning.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
+import { SAMPLE_RATE, roundedSubtitleCues, transcriptTime } from "../core/subtitle-clock.mjs";
 import { subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues, timedSubtitleCues } from "../shared/subtitle-cues.js";
@@ -19,7 +20,6 @@ const TOKENIZER_FILE = "tokenizer.json";
 const ENCODER_FILE = "onnx/encoder_model_quantized.onnx";
 const DECODER_FILE = "onnx/decoder_model_merged_quantized.onnx";
 
-const SAMPLE_RATE = 16000;
 const DEFAULT_CHUNK_SEC = 25;
 const MIN_CHUNK_SEC = 5;
 const MAX_CHUNK_SEC = 30;
@@ -451,12 +451,6 @@ async function decodeChunk(runtime, chunkSamples, { signal } = {}) {
   return tokenizer.decode(generatedIds);
 }
 
-// Round on the sample clock. Decimal seconds can put a half-millisecond tie
-// just below the boundary. A nonempty clip needs at least one millisecond.
-function transcriptTime(samples) {
-  return samples === 0 ? 0 : Math.max(1, Math.round(samples / (SAMPLE_RATE / 1000))) / 1000;
-}
-
 function renderTranscript(format, { text, segments, durationSec, srt, vtt, words }) {
   switch (format) {
     case "text":
@@ -596,13 +590,14 @@ export async function transcribe({
 
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
+  const cues = roundedSubtitleCues(captions, samples);
   const result = {
     durationSec: transcriptTime(samples),
     text: texts.join(" "),
     ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,
-    srt: subtitles(captions, false),
-    vtt: subtitles(captions, true),
+    srt: subtitles(cues, false),
+    vtt: subtitles(cues, true),
   };
 
   let resolvedOut = null;

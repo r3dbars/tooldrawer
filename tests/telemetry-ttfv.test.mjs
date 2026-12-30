@@ -168,6 +168,35 @@ test("a new input re-arms; a retry with keep holds the first clock until a value
   assert.deepEqual(ttfvs().map(e => [e.input_kind, e.ttfv_ms]), [["file", 100], ["mic", 120]]);
 });
 
+test("replaying a kept recording's retry cannot count first words twice", async t => {
+  const { m, clock, events } = await page(t, { detailed: true });
+  const id = "transcribe";
+  m.opened(id, "route");
+  m.inputGiven(id, "mic");
+  m.begin(id, "mic")("failed");
+  const resume = m.rememberRetry(id);
+  clock.t += 200;
+  m.inputGiven(id, "file");
+  m.begin(id, "file")("failed");
+
+  const retry = result => {
+    resume();
+    m.inputGiven(id, "mic", { keep: true });
+    const finish = m.begin(id, "mic", { retry: true });
+    clock.t += 50;
+    m.firstValue(id, "first_words");
+    finish(result);
+  };
+  retry("failed"); // A draft was visible before a later chunk failed.
+  retry("ready");
+
+  const rows = events();
+  const [mic, , draft, final] = rows.filter(e => e.event === "run_started");
+  assert.deepEqual(rows.filter(e => e.event === "ttfv").map(e => [e.run, e.input_kind, e.ttfv_ms]),
+    [[draft.run, "mic", 250]]);
+  assert.deepEqual([draft.retry_of, final.retry_of], [mic.run, draft.run]);
+});
+
 test("saving a retained transcript leaves the failed input clock intact in basic reports", async t => {
   const audit = newQaRun();
   const { m, clock, events } = await page(t, { audit });

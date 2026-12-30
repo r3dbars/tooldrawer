@@ -186,7 +186,8 @@ function splitsQuantity(text, from, cut) {
   if (text[cut - 1] === "°") return /^[CF]\b/.test(next);
   if (text[cut - 1] === "€") return /^\d/.test(next);
   const left = text.slice(from, cut).normalize("NFKD");
-  if (/^[%°]/.test(next)) return /\d$/.test(left);
+  // Without the preceding digit the English reader says "am" as a verb.
+  if (/^(?:[%°]|[ap]\.?m\b)/i.test(next)) return /\d$/.test(left);
   return /^(?:[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)(?![A-Za-z])/.test(next) &&
     /(?:\$|€ ?)(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d+)?$/.test(left);
 }

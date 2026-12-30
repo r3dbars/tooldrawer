@@ -40,8 +40,8 @@ const RESULTS = {
     tool: "find-moments", inputPath: "/in/demo.mp4", outputPath: "/out/moments.json", mode: "query", query: "red shoe",
     durationSec: 45, fps: 1, sampledFrames: 45, matchCount: 1, topScore: 0.31,
     moments: [{ rank: 1, start: 4, end: 9, peakSec: 6.5, score: 0.31, confidence: "high", reason: "Strong match" }],
-    exportedClips: [{ rank: 1, path: "/out/clips/moment-01.mp4", start: 4, end: 9, bytes: 2048 }],
-    thumbnails: [{ rank: 1, path: "/out/thumbs/moment-01.jpg", peakSec: 6.5, bytes: 512 }],
+    exportedClips: [{ rank: 1, path: "/out/clips/moment-01.mp4", start: 4, end: 9, bytes: 2048, sha256: "a".repeat(64) }],
+    thumbnails: [{ rank: 1, path: "/out/thumbs/moment-01.jpg", peakSec: 6.5, bytes: 512, sha256: "b".repeat(64) }],
     indexCached: false, ...saved,
   },
   "identify-speakers": {

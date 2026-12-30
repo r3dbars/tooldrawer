@@ -5,9 +5,17 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
   if (target !== "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478" ||
       !scope.crypto?.subtle || scope.onlyCachedModels) return;
   signal?.throwIfAborted();
-  let reader, timeout, stalled = false;
+  let reader, timeout, downloadStart, stalled = false;
   const controller = new AbortController();
+  const stopTimer = () => {
+    clearTimeout(timeout);
+    // Fetch or its body may settle after cancellation. Count the wait just once.
+    if (downloadStart === undefined) return;
+    if (stats) stats.download_ms = (stats.download_ms || 0) + (performance.now() - downloadStart);
+    downloadStart = undefined;
+  };
   const cancel = () => {
+    stopTimer();
     controller.abort();
     reader?.cancel().catch(() => {});
   };
@@ -34,18 +42,18 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
     signal?.throwIfAborted();
     signal?.addEventListener("abort", cancel, {once:true});
     limit();
-    const started = performance.now();
+    downloadStart = performance.now();
     const response = await scope.fetch("https://tooldrawer.app/voice/32c7d09e86ad.bin", {
       credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal,
       integrity: "sha256-MsfQnoatEavY0nZ/J5t+g8VDkQMf2WVDWrXb0kSpqUI=",
     });
+    controller.signal.throwIfAborted();
     if (!response.ok) return;
-    const patch = new Uint8Array(await response.arrayBuffer());
-    clearTimeout(timeout);
-    if (stats) {
-      stats.download_ms = (stats.download_ms || 0) + performance.now() - started;
-      stats.transfer_kb = (stats.transfer_kb || 0) + 56487 / 1024;
-    }
+    const bytes = await response.arrayBuffer();
+    controller.signal.throwIfAborted();
+    stopTimer();
+    const patch = new Uint8Array(bytes);
+    if (stats) stats.transfer_kb = (stats.transfer_kb || 0) + 56487 / 1024;
     // Check before interpreting any offsets, including in clients ignoring SRI.
     if (patch.length !== 1464753 || await digest(patch) !==
         "32c7d09e86ad11abd8d2767f279b7e83c54391031fd965435ab5dbd244a9a942") return;
@@ -60,7 +68,6 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
     signal?.throwIfAborted();
     if (stalled && stats) stats.compact = "patch_stalled";
   } finally {
-    clearTimeout(timeout);
     signal?.removeEventListener("abort", cancel);
     cancel();
   }

@@ -108,7 +108,7 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
       ({ length } = await readVideoInfo(file)
         .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed")));
       try {
-        words = readWordTimes(timings, length);
+        words = readWordTimes(timings, length, captions.fromVtt);
       } catch {
         throw plain("Choose ordered timed words that fit this video.", "invalid_input");
       }

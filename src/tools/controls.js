@@ -1,5 +1,5 @@
 import { markReported } from "../telemetry/reported.js";
-import { outcome, reportError, control, firstValue } from "../ui/metrics.js";
+import { outcome, control, firstValue } from "../ui/metrics.js";
 import { legacyCopy } from "../ui/legacy-copy.js";
 import { reportHostError } from "../ui/host-error.js";
 import { directoryBuild } from "../edition.js";
@@ -247,19 +247,27 @@ export function resetPicker(input) {
   return next;
 }
 
-export async function copyResult(text, target = "result", canFallback = () => true) {
+export function copyFocus(button) {
+  const start = document.activeElement, foreground = document.hasFocus?.();
+  return () => (!foreground || document.hasFocus()) &&
+    [document.body, button, start].includes(document.activeElement);
+}
+
+export async function copyResult(text, target = "result", canFallback = () => true, isCurrent = () => true) {
   const report = outcome("action_taken");
   let clipboardError;
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
-      report("copied", {target});
+      if (isCurrent()) report("copied", {target});
       return;
     }
     clipboardError = new Error("Clipboard API unavailable");
   } catch (err) {
     clipboardError = err;
   }
+  // A late refusal belongs to the old result, not the next active run.
+  if (!isCurrent()) throw clipboardError;
   // A chat's frame often blocks the clipboard API and still allows a copy during a tap.
   try {
     // The fallback focuses a temporary text box, even in a background frame.
@@ -269,7 +277,7 @@ export async function copyResult(text, target = "result", canFallback = () => tr
     }
   } catch { /* The first error says why. */ }
   report("copy_failed", {target});
-  reportError("output", clipboardError);
+  report.error(clipboardError);
   throw clipboardError;
 }
 

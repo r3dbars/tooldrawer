@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import disk from "node:fs";
 import fs, { chmod, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -157,6 +158,56 @@ for (const changeAt of [1, 2]) {
   });
 }
 
+for (const editAt of ["hash", "replace", "in-place"]) test(`resume preserves an edited transcript (${editAt})`, async t => {
+  const { source, run, execute } = await job(t, ["transcribe", "speak"]);
+  const partial = await run({ execute: async (step, options) => {
+    if (step.tool === "speak") throw new Error("Stopped before narration");
+    await execute(step, options);
+  } });
+  assert.equal(partial.firstFailure.step, "speak");
+  const [{ path: transcript }] = partial.items[0].outputs;
+  await writeFile(source, "two");
+  const edit = source + ".txt";
+  await writeFile(edit, "six");
+
+  const stamp = 1_700_000_000;
+  for (const path of [edit, transcript]) await utimes(path, stamp, stamp);
+  const read = disk.createReadStream, move = fs.rename;
+  let staged = false;
+  if (editAt === "hash") disk.createReadStream = (path, options) => {
+    const stream = read(path, options);
+    if (staged && path === transcript) stream.once("end", () => disk.renameSync(edit, transcript));
+    return stream;
+  };
+  else fs.rename = async (from, to) => {
+    if (staged && (from === transcript || to === transcript)) {
+      staged = false;
+      if (editAt === "replace") await move(edit, transcript);
+      else {
+        await writeFile(transcript, "six");
+        await utimes(transcript, stamp, stamp);
+      }
+    }
+    return move(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    const retry = await run({ execute: async (...args) => {
+      await execute(...args);
+      staged = true;
+    } });
+    assert.equal(retry.firstFailure?.reason, "output_conflict");
+    assert.equal(retry.firstFailure.step, "transcribe");
+    assert.deepEqual(retry.items[0].outputs, []);
+  } finally {
+    fs.rename = move;
+    disk.createReadStream = read;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(transcript, "utf8"), "six");
+  assert.equal((await run()).firstFailure?.reason, "output_conflict");
+});
+
 test("a finished chain needs no work after its intermediate file is discarded", async t => {
   const { run, preview } = await job(t, ["clean-audio", "transcribe"]);
   const [discarded, kept] = (await run()).items[0].outputs;
@@ -314,4 +365,72 @@ test("an unreadable file is reported as such before and during a run", {
     await chmod(source, 0o600);
   }
   assert.equal((await run()).succeeded, 1);
+});
+
+for (const rollback of [false, true]) test(`a late edit survives batch ${rollback ? "rollback without hard links" : "publication"} and restart`, async t => {
+  const { source, execute, run, manifest, outputDir } = await job(t, ["transcribe", "speak"]);
+  const partial = await run({ execute: async (step, options) => {
+    if (step.tool === "speak") throw new Error("Interrupted");
+    await execute(step, options);
+  } });
+  const [{ path }] = partial.items[0].outputs;
+  await writeFile(source, "two");
+  const editor = await fs.open(path, "r+");
+  const link = fs.link;
+  let attempted = false;
+  fs.link = async (from, to) => {
+    if (to !== path) return link(from, to);
+    if (attempted) throw Object.assign(new Error("No hard links"), { code: "ENOTSUP" });
+    attempted = true;
+    await editor.write("six", 0);
+    await editor.sync();
+    if (rollback) throw Object.assign(new Error("Full"), { code: "ENOSPC" });
+    return link(from, to);
+  };
+  syncBuiltinESMExports();
+  let result;
+  try { result = await run(); } finally {
+    fs.link = link;
+    syncBuiltinESMExports();
+    await editor.close();
+  }
+  assert.ok(attempted);
+  const backup = (await readdir(outputDir)).find(name => name.endsWith(".bak"));
+  assert.ok(backup);
+  const held = join(outputDir, backup);
+  assert.equal(await readFile(held, "utf8"), "six");
+  assert.equal(result.firstFailure?.reason, "output_conflict");
+  assert.ok((await readFile(manifest, "utf8")).includes(backup));
+  assert.equal((await run()).firstFailure?.reason, "output_conflict");
+  assert.equal(await readFile(held, "utf8"), "six");
+  if (!rollback) assert.equal(await readFile(path, "utf8"), "two");
+  await rename(held, join(outputDir, "saved-edit.txt"));
+  assert.equal((await run()).succeeded, 1);
+});
+
+test("an editor can still save through an old handle after an interrupted step is replaced", async t => {
+  const { source, execute, run, manifest, outputDir, preview } = await job(t, ["transcribe", "speak"]);
+  const partial = await run({ execute: async (step, options) => {
+    if (step.tool === "speak") throw new Error("Interrupted");
+    await execute(step, options);
+  } });
+  const [{ path }] = partial.items[0].outputs;
+  const editor = await fs.open(path, "r+");
+  try {
+    await writeFile(source, "two");
+    assert.equal((await run()).succeeded, 1);
+    assert.equal((await run()).skipped, 1);
+    await editor.write("six", 0);
+  } finally {
+    await editor.close();
+  }
+  const backup = (await readdir(outputDir)).find(name => name.endsWith(".bak"));
+  assert.ok(backup);
+  assert.ok((await readFile(manifest, "utf8")).includes(backup));
+  assert.equal(await readFile(path, "utf8"), "two");
+  assert.equal(await readFile(join(outputDir, backup), "utf8"), "six");
+  assert.equal((await preview()).items[0].reason, "output_conflict");
+  assert.equal((await run()).firstFailure?.reason, "output_conflict");
+  await rename(join(outputDir, backup), join(outputDir, "saved-edit.txt"));
+  assert.equal((await run()).skipped, 1);
 });

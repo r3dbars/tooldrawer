@@ -6,7 +6,7 @@ import { ask } from "./components/ask.js";
 import { showTransfer } from "./components/model-progress.js";
 import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket, momentsBucket, speakersBucket, musicBucket } from "../tools/model-storage.js";
 import { slowConnection } from "../tools/device.js";
-import { forgetOffline, keepOffline, savedCache } from "./offline.js";
+import { forgetOffline, keepOffline, modelRemoved, modelVersion, savedCache } from "./offline.js";
 
 // What the line under a tool names, and what its Delete button removes: everything
 // saved from `repo` and `voices`. `files` are what the model needs to start.
@@ -77,7 +77,7 @@ export const models = {
 // several repositories. The list loads only once something has been saved, so
 // other tools never fetch it.
 async function storedVideo(bucket, remove, speechOnly = false) {
-  if (remove && !speechOnly) await caches.delete(bucket);
+  if (remove && !speechOnly) await remove(caches, bucket);
   const cache = await savedCache(bucket);
   if (!cache) return { ready: false, any: false };
   const saved = new Set((await cache.keys()).map(r => r.url));
@@ -94,7 +94,7 @@ async function storedVideo(bucket, remove, speechOnly = false) {
   const keys = f => f.cacheParts?.urls ?? [f.url];
   if (remove && required) {
     // With the kept blocks of a file that never finished (kept-parts.js).
-    await Promise.all(required.flatMap(keys).map(url => cache.delete(url, { ignoreSearch: true })));
+    await Promise.all(required.flatMap(keys).map(url => remove(cache, url, { ignoreSearch: true })));
     return { ready: false, any: false };
   }
   const urls = [];
@@ -107,15 +107,19 @@ async function storedVideo(bucket, remove, speechOnly = false) {
     any: !speechOnly || !!required?.some(f => keys(f).some(key => saved.has(key))) };
 }
 
+function videoStorage(model) {
+  if (model === models["add-captions"] || model === models["edit-video"]) return videoBucket;
+  if (model === models["reframe-video"]) return reframeBucket;
+  if (model === models["find-moments"]) return momentsBucket;
+  if (model === models["identify-speakers"]) return speakersBucket;
+  if (model === models["remove-music"]) return musicBucket;
+}
+
 // Match complete repository prefixes, including their trailing slash. Several
 // tools share each bucket, and a model can have multiple cached revisions.
 async function stored(model, remove = false) {
-  if (model === models["add-captions"]) return storedVideo(videoBucket, remove, true);
-  if (model === models["edit-video"]) return storedVideo(videoBucket, remove);
-  if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
-  if (model === models["find-moments"]) return storedVideo(momentsBucket, remove);
-  if (model === models["identify-speakers"]) return storedVideo(speakersBucket, remove);
-  if (model === models["remove-music"]) return storedVideo(musicBucket, remove);
+  const video = videoStorage(model);
+  if (video) return storedVideo(video, remove, model === models["add-captions"]);
   const buckets = [model.compact ? compactBucket : modelBucket];
   if (model === models.kokoro) buckets.push(voiceBucket);
   let prefixes = [model.repo, model.voices, model.also].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
@@ -132,7 +136,7 @@ async function stored(model, remove = false) {
     const cache = await savedCache(name);
     if (!cache) continue;
     const keys = (await cache.keys()).filter(r => prefixes.some(prefix => r.url.startsWith(prefix)));
-    if (remove) await Promise.all(keys.map(r => cache.delete(r)));
+    if (remove) await Promise.all(keys.map(r => remove(cache, r)));
     urls.push(...keys.map(r => r.url));
   }
   const keys = exact ? [exact] : model.files.map(file => urls.find(url => url.endsWith("/" + file)));
@@ -284,7 +288,8 @@ export function showModelNote(id, bar, instance) {
     }
   }
   remove.onclick = async () => {
-    const tool = instance(), model = current;
+    const tool = instance(), model = current, key = selected, version = modelVersion(key);
+    const currentCopy = () => note.isConnected && model === current && version === modelVersion(key);
     const app = bar.closest(".app");
     const blocked = () => !tool || deleting || tool.modelBusy || tool.isRecording || app.classList.contains("busy");
     if (blocked()) return;
@@ -293,7 +298,7 @@ export function showModelNote(id, bar, instance) {
       return;
     }
     // Work may have started, or the tool changed, while the box was open.
-    if (blocked() || !note.isConnected || model !== current) return;
+    if (blocked() || !currentCopy()) return;
     control("app.clear_cache");
     deleting = true;
     revision++;
@@ -305,7 +310,23 @@ export function showModelNote(id, bar, instance) {
       if (tool.releaseModel) await tool.releaseModel();
       else tool.clearCache?.();
       if (id === "clean-audio") noiseReady = false;
-      await stored(model, true);
+      const clear = async () => {
+        if (!currentCopy()) throw Error("Storage changed");
+        try {
+          await stored(model, (cache, ...args) => {
+            if (!currentCopy()) throw Error("Storage changed");
+            return cache.delete(...args);
+          });
+        } finally { modelRemoved(key); }
+      };
+      // Share the storage view's lock so Delete cannot race a repair.
+      if (navigator.locks?.request) {
+        const bucket = videoStorage(model) ?? (model.compact ? compactBucket : modelBucket);
+        await navigator.locks.request("td-model-removal:" + bucket, { ifAvailable: true }, lock => {
+          if (!lock) throw Error("Storage busy");
+          return clear();
+        });
+      } else await clear();
       if ((await stored(model)).any) throw Error("Model still stored");
       prepared = used = false;
       deferModel(selected);

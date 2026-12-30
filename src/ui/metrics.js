@@ -73,9 +73,10 @@ const CALL_LINK_SET = /* @__PURE__ */ new Set(CALL_LINKS);
 // The device capability snapshot leads each visit's first run, so every run
 // joins one (src/telemetry/capabilities.js registers the sender). Which visit
 // already has one, so a visit that sent one on idle is not sent another.
-let firstRunHook, snapshotVisit;
-export function beforeFirstRun(fn) {
+let firstRunHook, snapshotVisit, discardWebCapabilities;
+export function beforeFirstRun(fn, discardPending) {
   firstRunHook = typeof fn === "function" ? fn : undefined;
+  discardWebCapabilities = typeof discardPending === "function" ? discardPending : undefined;
 }
 // Per-view send budgets, error dedupe, run context and the local-only log.
 const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
@@ -362,7 +363,8 @@ function flush(keepalive = false, closing = false) {
     const ticketPrefix = typeof __SITE_BUILD__ === "undefined" && ticket ? '{"ticket":' + JSON.stringify(ticket) + ',"events":' : "";
     const limit = ticket ? 8192 - ticketPrefix.length - 1 : 8192;
     const ticketStillValid = () => typeof __SITE_BUILD__ !== "undefined" || !ticket || (!rejectedTickets.has(ticket) && Date.now() - ticketAt < TICKET_LIFETIME_MS);
-    while (events.length) {
+    // Another tab can revoke consent between requests in a split web flush.
+    do {
       const batch = events.splice(0, 8);
       // Allow 56 bytes for a probe and a 27-character QA run learned during backoff.
       let eventsJson = JSON.stringify(batch);
@@ -475,7 +477,7 @@ function flush(keepalive = false, closing = false) {
         }
         await drain(response);
       }).catch(failed);
-    }
+    } while (events.length && (panel || (events[0].visit === visit && consentCurrent())));
   } catch {
     /* Offline, unsupported or blocked by the host. */
   }
@@ -544,7 +546,10 @@ function enable(on, resume = false) {
   freshVisit = false;
   ordinaryLoss.count = loss.count = errors = seq = 0;
   collectorBlocked = false;
-  if (!panel) armed.clear();
+  if (!panel) {
+    armed.clear();
+    discardWebCapabilities?.();
+  }
   activeRuns.clear();
   live.clear();
   queue = [];
@@ -1121,8 +1126,10 @@ function recoverRuns() {
 export function rememberRetry(id) {
   const input = armed.get(id), failure = failed.get(id), active = visit;
   return () => {
-    if (!panel && active !== visit) return;
-    if (input) armed.set(id, input);
+    // A recording from an earlier web visit must not inherit a later file's clock or failure.
+    const canRestore = panel || active === visit;
+    if (canRestore && input?.consumed) return;
+    if (canRestore && input) armed.set(id, input);
     else armed.delete(id);
     if (failure && active === visit) failed.set(id, failure);
     else failed.delete(id);
@@ -1155,6 +1162,8 @@ export function firstValue(id, stage, extra = {}) {
     const entry = armed.get(id);
     if (!entry || entry.paused) return;
     const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
+    // A saved retry can still hold this clock after it leaves the map.
+    entry.consumed = true;
     armed.delete(id);
     noteRun(id, { stage: "output" });
     if (!TTFV_STAGES.includes(stage)) stage = "other";
@@ -1251,7 +1260,7 @@ export function startMetrics(page, embedded = false) {
         return;
       }
       markRuns("run_closed");
-      if (globalThis.document?.addEventListener) metric("lifecycle", "exit");
+      if (globalThis.document?.addEventListener && (panel || spend("exit", 1))) metric("lifecycle", "exit");
     }, !e.persisted);
   });
   window.addEventListener("pageshow", e => { if (e.persisted) reopenRuns(); });
@@ -1607,7 +1616,7 @@ export function begin(id, action, data = {}, { keepResult = false } = {}) {
       problem,
       ...(idle && { backend: "none" }),
       ...(err_code && { err_code }),
-      ms: Math.round(performance.now() - start),
+      ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))),
     });
   };
 }
@@ -1638,6 +1647,9 @@ export function outcome(event, id = tool) {
       if ((action === "browser_started" || action === "host_confirmed") && !outcomesBlocked()) resultSaved(id, format, result, run);
     }
     metric(event, action, { tool: id, run, workflow, ...data });
+  };
+  if (event === "action_taken") report.error = err => {
+    if (current() && runs.get(id) === run) reportError("output", err, { tool: id, run });
   };
   if (event === "export") report.error = (err, data) => {
     if (current()) reportError("export", err, { ...data, tool: id, run });

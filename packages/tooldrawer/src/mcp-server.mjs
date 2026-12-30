@@ -6,17 +6,19 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
+import { addAbortListener } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { outputChanged, pushLocalFileLink, throwUnavailableOutput, toolReply } from "./mcp-output.mjs";
 import { inputError } from "./core/errors.mjs";
+import { step } from "./core/stage.mjs";
 import { runBatchCall } from "./mcp-batch.mjs";
 import { resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
-import { receiptFor, withoutBytes } from "./core/receipt.mjs";
+import { withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_CUTS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
@@ -67,47 +69,6 @@ function mimeForTranscriptFormat(format) {
   }
 }
 
-// A saved file is answered with a short receipt, so an agent never has to read a
-// transcript to keep one. Nothing saved, or full: true, returns the whole result.
-// `more` holds fields the short receipt leaves out but nobody should miss.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
-  const whole = withoutBytes(rawResult);
-  if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
-  const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
-  const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
-
-  const content = [{ type: "text", text: JSON.stringify(structured) }];
-
-  if (rawPath) {
-    const absPath = resolve(rawPath);
-    let size =
-      typeof knownSize === "number"
-        ? knownSize
-        : typeof whole.bytes === "number"
-          ? whole.bytes
-          : undefined;
-    if (size === undefined) {
-      try {
-        size = (await stat(absPath)).size;
-      } catch {
-        // File might not exist if tool only reported a virtual path; skip size.
-      }
-    }
-    const resourceLink = {
-      type: "resource_link",
-      uri: pathToFileURL(absPath).href,
-      name: basename(absPath),
-      mimeType,
-    };
-    if (typeof size === "number") {
-      resourceLink.size = size;
-    }
-    content.push(resourceLink);
-  }
-
-  return { structuredContent: structured, content };
-}
-
 const PROGRESS_MS = 1000;
 
 // Run a job and tell the client it is alive: one notification a second while it
@@ -124,7 +85,7 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
   };
   let seconds = 0;
   const progressToken = _meta?.progressToken;
-  let timer;
+  let timer, cancellation;
   const stopProgress = () => {
     clearInterval(timer);
     timer = undefined;
@@ -136,7 +97,7 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
         sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
           .catch(() => {}); // The client has gone. The call itself reports that.
       }, PROGRESS_MS);
-      signal?.addEventListener("abort", stopProgress, { once: true });
+      if (signal) cancellation = addAbortListener(signal, stopProgress);
     }
     // Stop progress immediately on cancellation, but let the worker finish
     // before releasing the queue. Only a late success becomes a cancellation.
@@ -153,10 +114,8 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
     if (signal?.aborted && err === signal.reason) throw new DOMException("Call cancelled.", "AbortError");
     throw err;
   } finally {
-    if (timer !== undefined) {
-      signal?.removeEventListener("abort", stopProgress);
-      stopProgress();
-    }
+    cancellation?.[Symbol.dispose]();
+    if (timer !== undefined) stopProgress();
   }
 }
 
@@ -220,6 +179,20 @@ export function createMcpServer({
     instructions: twoStage ? TWO_STAGE_LOCAL_INSTRUCTIONS : LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
+  // SDK 1.32.3 ignores valid falsy JSON-RPC IDs in _oncancel. Abort the
+  // original request so the SDK also suppresses its late response.
+  const protocol = server.server;
+  if (typeof protocol._oncancel === "function" && protocol._requestHandlerAbortControllers instanceof Map) {
+    const cancel = protocol._oncancel.bind(protocol);
+    protocol._oncancel = notification => {
+      const { requestId } = notification.params;
+      if (requestId === 0 || requestId === "") {
+        protocol._requestHandlerAbortControllers.get(requestId)?.abort();
+        return;
+      }
+      return cancel(notification);
+    };
+  }
   // Models live in a child process that ends when it has been idle for a while.
   const pending = new Set();
   server.server.onclose = () => {
@@ -342,12 +315,15 @@ export function createMcpServer({
     return take;
   }
 
-  async function verifyTakeOnDisk(take) {
+  async function verifyTakeOnDisk(take, signal) {
     try {
-      const bytes = await readFile(take.path);
+      signal?.throwIfAborted();
+      const bytes = await readFile(take.path, { signal });
+      signal?.throwIfAborted();
       if (sha256Hex(bytes) !== take.sha256) return null;
       return bytes;
     } catch {
+      signal?.throwIfAborted();
       return null;
     }
   }
@@ -440,7 +416,7 @@ export function createMcpServer({
           if (explicitOut && resolve(take.path) !== explicitOut) {
             continue;
           }
-          const existingBytes = await verifyTakeOnDisk(take);
+          const existingBytes = await verifyTakeOnDisk(take, signal);
           if (!existingBytes) continue;
           signal?.throwIfAborted();
           const replayMs = Math.max(0, Math.round(performance.now() - begun));
@@ -452,7 +428,7 @@ export function createMcpServer({
             generatedGroups: 0,
             firstAudioMs: replayMs,
             wavMs: replayMs,
-          }, "audio/wav", { full, size: existingBytes.length });
+          }, "audio/wav", { full, signal, size: existingBytes.length });
         }
 
         const takeId = randomUUID();
@@ -472,13 +448,26 @@ export function createMcpServer({
         // crossed that write, keep its receipt so an identical retry can find
         // the intact file even when the caller never received the generated name.
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
-        const wavBytes = await readFile(savedPath);
-        const hash = raw?.sha256 ?? sha256Hex(wavBytes);
+        const { size, hash } = await step("output", async () => {
+          // Keep the worker's receipt even if cancelled. toolReply verifies the
+          // file against it before any link leaves the server.
+          if (raw?.sha256 && typeof raw.bytes === "number") return { size: raw.bytes, hash: raw.sha256 };
+          signal?.throwIfAborted();
+          const wavBytes = await readFile(savedPath, { signal }).catch(err => {
+            signal?.throwIfAborted();
+            throwUnavailableOutput(err);
+          });
+          signal?.throwIfAborted();
+          const hash = sha256Hex(wavBytes);
+          if ((raw?.sha256 && raw.sha256 !== hash) ||
+              (typeof raw?.bytes === "number" && raw.bytes !== wavBytes.length)) outputChanged();
+          return { size: wavBytes.length, hash };
+        });
         const durationSec =
           typeof raw?.durationSec === "number"
             ? raw.durationSec
-            : wavBytes.length > 44
-              ? Number(((wavBytes.length - 44) / 48000).toFixed(3))
+            : size > 44
+              ? Number(((size - 44) / 48000).toFixed(3))
               : 0;
 
         const result = {
@@ -490,7 +479,7 @@ export function createMcpServer({
           voice: raw?.voice ?? voice,
           speed: raw?.speed ?? speed,
           durationSec,
-          bytes: wavBytes.length,
+          bytes: size,
           sha256: hash,
         };
 
@@ -500,7 +489,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, signal, size });
       }, signal);
     }),
   );
@@ -554,7 +543,7 @@ export function createMcpServer({
     measured("transcribe", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("transcribe", args, { signal, onProgress });
-        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full });
+        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full, signal });
       }, signal);
     }),
   );
@@ -610,7 +599,7 @@ export function createMcpServer({
     measured("cutout", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("cutout", args, { signal, onProgress });
-        return await toolReply("cutout", result, "image/png", { full });
+        return await toolReply("cutout", result, "image/png", { full, signal });
       }, signal);
     }),
   );
@@ -657,7 +646,7 @@ export function createMcpServer({
         offline: z
           .boolean()
           .optional()
-          .describe("Accepted like the other tools. Changes nothing, because this tool never downloads."),
+          .describe(findTool("clean-audio").jsonSchema.input.properties.offline.description),
         full: FULL_RESULT,
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
@@ -665,7 +654,7 @@ export function createMcpServer({
     measured("clean-audio", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("clean-audio", args, { signal, onProgress });
-        return await toolReply("clean-audio", result, "audio/wav", { full });
+        return await toolReply("clean-audio", result, "audio/wav", { full, signal });
       }, signal);
     }),
   );
@@ -729,7 +718,7 @@ export function createMcpServer({
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("edit-video", args, { signal, onProgress });
-        return await toolReply("edit-video", result, "video/mp4", { full });
+        return await toolReply("edit-video", result, "video/mp4", { full, signal });
       }, signal);
     }),
   );
@@ -769,7 +758,7 @@ export function createMcpServer({
     },
     measured("add-captions", async (args, { signal, onProgress }) => enqueueInference(async () => {
       const result = await jobs.run("add-captions", args, { signal, onProgress });
-      return toolReply("add-captions", result, "video/mp4", { full: args.full });
+      return toolReply("add-captions", result, "video/mp4", { full: args.full, signal });
     }, signal)),
   );
 
@@ -837,7 +826,7 @@ export function createMcpServer({
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
         const { resultNotice } = await import("./tools/reframe-video.mjs");
-        return await toolReply("reframe-video", result, "video/mp4", { full, more: resultNotice(result) });
+        return await toolReply("reframe-video", result, "video/mp4", { full, signal, more: resultNotice(result) });
       }, signal);
     }),
   );
@@ -850,6 +839,7 @@ export function createMcpServer({
     measured,
     enqueueInference,
     toolReply,
+    pushLocalFileLink,
     mimeForTranscriptFormat,
   });
   server.registerTool("find_moments", mediaTools.find_moments.config, mediaTools.find_moments.handler);

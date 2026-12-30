@@ -151,3 +151,26 @@ for (const [ext, bytes] of Object.entries(inputs)) {
     }
   }
 }
+
+test("cancelling a JSON save discards the partial file without reading the rest", async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), "writer-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const target = join(dir, "transcript.json"), old = '{"text":"First take."}\n';
+  await fs.writeFile(target, old);
+  const json = Buffer.from(JSON.stringify({ text: rows[0].text, segments: rows, durationSec: rows[0].end }) + "\n");
+  const controller = new AbortController();
+  let readTail = false;
+  async function* chunks() {
+    yield json.subarray(0, 7);
+    controller.abort();
+    yield json.subarray(7, 14);
+    readTail = true;
+    yield json.subarray(14);
+  }
+  await assert.rejects(writeOutputFile(target, chunks(), { overwrite: true, signal: controller.signal }), { name: "AbortError" });
+  assert.deepEqual(await fs.readdir(dir), ["transcript.json"]);
+  assert.equal(await fs.readFile(target, "utf8"), old);
+  assert.equal(readTail, false);
+  await writeOutputFile(target, json, { overwrite: true });
+  assert.deepEqual(await fs.readFile(target), json);
+});

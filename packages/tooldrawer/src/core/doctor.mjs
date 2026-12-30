@@ -383,7 +383,7 @@ export async function runDoctor({
   }
 
   const { inventory } = await inspectModels(TOOL_IDS.map(tool => ({ tool })), {
-    inspectAsset: inspectOne, sizeOnlyVideo: true,
+    inspectAsset: inspectOne, sizeOnlyVideo: !offline,
     statuses: { "reframe-video": reframeStatus, "find-moments": findMomentsStatus,
       "identify-speakers": identifySpeakersStatus, "remove-music": removeMusicStatus },
   });

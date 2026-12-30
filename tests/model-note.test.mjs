@@ -305,3 +305,16 @@ test("a job that never loaded the model leaves the download size in place", asyn
   await new Promise(r => setTimeout(r, 20));
   assert.match(note.textContent, /580 MB download/);
 });
+
+test("Delete leaves saved files alone while the storage view is repairing that bucket", async t => {
+  const { buckets, note, remove } = page(t, [...files.keys()]);
+  await until(() => /Ready on this device/.test(note.textContent));
+  let requested;
+  navigator.locks = { request(name, options, work) {
+    requested = [name, options.ifAvailable];
+    return work(null);
+  } };
+  await remove.onclick();
+  assert.deepEqual(requested, ["td-model-removal:" + videoBucket, true]);
+  assert.deepEqual([...buckets.get(videoBucket).keys()], [...files.keys()]);
+});

@@ -90,6 +90,25 @@ test("active and queued cancellations release their own progress timers immediat
   assert.equal(timers.size, 1);
 });
 
+test("an earlier abort listener cannot keep active or queued progress timers running", async t => {
+  const { server, call, cancel, runs, timers } = await session(t);
+  const handlers = server.server._requestHandlers;
+  const handle = handlers.get("tools/call");
+  handlers.set("tools/call", (request, extra) => {
+    extra.signal.addEventListener("abort", event => event.stopImmediatePropagation(), { once: true });
+    return handle(request, extra);
+  });
+  call(1, 0);
+  call(2, "queued");
+  await setImmediate();
+  assert.equal(timers.size, 2);
+  cancel(2);
+  cancel(1);
+  await setImmediate();
+  assert.equal(runs[0].signal.aborted, true);
+  assert.equal(timers.size, 0, "both timers must stop before the busy worker returns");
+});
+
 async function audit(t, receive) {
   const cache = await mkdtemp(join(tmpdir(), "td-stdio-"));
   const saved = { ...process.env };
@@ -213,3 +232,23 @@ test("a stalled report cannot extend shutdown beyond the shared two-second deadl
   await setImmediate();
   assert.deepEqual(proc.exit.mock.calls.map(c => c.arguments), [[0]]);
 });
+
+for (const id of [0, ""]) {
+  test(`stdio cancels request ${JSON.stringify(id)} without stopping the next call`, async t => {
+    const { call, cancel, runs, timers, messages } = await session(t);
+    call(id, "cancel");
+    call("0", "keep");
+    await setImmediate();
+    cancel(id);
+    await setImmediate();
+    assert.equal(runs[0].signal.aborted, true);
+    assert.equal(timers.size, 1);
+    runs[0].finish();
+    await setImmediate();
+    assert.equal(runs[1].signal.aborted, false);
+    runs[1].finish();
+    await setImmediate();
+    assert.deepEqual(messages.filter(m => "id" in m).map(m => m.id), ["0"]);
+    assert.equal(timers.size, 0);
+  });
+}

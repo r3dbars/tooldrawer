@@ -273,6 +273,18 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.doesNotMatch(description("clean_audio"), /uses no network/);
   });
 
+  it("explains what clean_audio skips offline and when it needs FFmpeg", () => {
+    const clean = tools.find(tool => tool.name === "clean_audio");
+    const catalog = LOCAL_TOOLS.find(tool => tool.mcpName === clean.name);
+    const { offline } = clean.inputSchema.properties;
+    assert.equal(offline.description, catalog.jsonSchema.input.properties.offline.description);
+    assert.equal(offline.description, "Skip optional diagnostics. The bundled runtime needs no model download.");
+    const claims = sentences(clean.description);
+    assert.ok(claims.includes("Pass offline=true to skip diagnostics."));
+    assert.ok(claims.includes("No model download is needed."));
+    assert.ok(claims.includes("Use FFmpeg for non-WAV formats."));
+  });
+
   it("qualifies optional media outputs and highlight search limits", () => {
     assert.match(description("find_moments"), /highlights ignore minScore/i);
     assert.match(description("identify_speakers"), /JSON.*SRT.*VTT.*TXT/);

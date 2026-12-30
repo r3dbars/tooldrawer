@@ -16,7 +16,7 @@ import {
   packManifestModule,
   packSearchPathsModule,
 } from "../scripts/compact-chat.mjs";
-import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
+import { SEARCH_PATHS, exampleLanding, searchPageTool } from "../src/search-paths.js";
 import { DRAWERS } from "../src/tools/drawers.js";
 import { websiteApps } from "../src/website.js";
 
@@ -216,6 +216,20 @@ test("packSearchPathsModule preserves searchPageTool for all routes and edge cas
   for (const route of probes) {
     assert.equal(packed(route), searchPageTool(route), `mismatch for ${String(route)}`);
   }
+});
+
+test("packed website routes preserve sample selection without shipping guide link text", async () => {
+  const code = packSearchPathsModule(SEARCH_PATHS, exampleLanding);
+  const source = "const __SITE_BUILD__ = true;\n" + code;
+  const packed = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+  for (const [path, [id, title]] of Object.entries(SEARCH_PATHS)) {
+    assert.ok(!code.includes(title), path);
+    assert.equal(packed.searchPageTool(path), id);
+    assert.equal(packed.exampleLanding({ pathname: path.toUpperCase() + "/" }), true, path);
+  }
+  assert.equal(packed.exampleLanding({ pathname: "/voice" }), false);
+  assert.equal(packed.exampleLanding({ pathname: "/voice", hash: "#example" }), true);
+  assert.equal(packed.exampleLanding(null), false);
 });
 
 test("packChatWebsiteModule preserves websiteApps key order with compact index runs", async () => {
