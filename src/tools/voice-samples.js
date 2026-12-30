@@ -56,8 +56,8 @@ export async function recordedSpeech(voice, script, count, controller, gain) {
     const hit = await cache?.match(base + path).catch(() => null);
     return { path, cached: !!hit, response: hit || await fetchSample(path) };
   }
-  async function fetchSample(path, cacheMode = "default") {
-    const response = await fetch(base + path, { signal: controller.signal, priority: "high", cache: cacheMode });
+  async function fetchSample(path, fetchMode = "default") {
+    const response = await fetch(base + path, { signal: controller.signal, priority: "high", cache: fetchMode });
     if (!response.ok) throw Object.assign(Error("Missing recording"), { status: response.status });
     if (cache) pending.push([base + path, response.clone()]);
     return response;
