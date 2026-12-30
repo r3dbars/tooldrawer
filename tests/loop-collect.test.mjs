@@ -1,5 +1,7 @@
 import { test } from "node:test";
-import { benchScores } from "../scripts/bench/scores.mjs";
+import { benchCheckpoint, benchScores } from "../scripts/bench/scores.mjs";
+import { missingRequired } from "../scripts/loop/release-scores.mjs";
+import { loopTemp } from "./loop-temp.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,6 +43,31 @@ const benchReport = () => ({
     { task: "cleanup", id: "rnnoise", coldBytes: 10, firstMs: 10, medianMs: 5, deltaMiB: 1, scores: [{ name: "10dB", alignedGainDb: 6.5 }] },
     { task: "transcribe", id: "whisper", error: "180s deadline https://example.com/?token=x" },
   ],
+});
+
+test("collecting a benchmark after a checkout change cannot restore clean scores", () => {
+  const dir = loopTemp("bench-checkpoint-"), file = join(dir, "results.json");
+  const report = benchReport();
+  const next = "b".repeat(40);
+  let head = SHA;
+  const git = command => command === "rev-parse" ? head : "";
+  const save = () => {
+    const state = benchCheckpoint(report, git);
+    writeFileSync(file, JSON.stringify(report));
+    return state;
+  };
+  const hasScore = commit => !missingRequired(commit, {
+    metrics: { transcribe: { tasks: ["transcribe"] } }, load: id => readScores({ dir, commit: id }),
+  }).some(c => c.id === "bench.transcribe");
+  assert.deepEqual(benchCheckpoint(report, git), { commit: SHA, dirty: false });
+  head = next; // The bundle started on the previous checkout.
+  assert.deepEqual(save(), { commit: SHA, dirty: true });
+  head = SHA; // A later row cannot make the earlier measurements clean again.
+  assert.deepEqual(save(), { commit: SHA, dirty: true });
+  assert.equal(main(["bench", file, "--dir", dir], { log() {} }), 0);
+  assert.ok(readScores({ dir, commit: SHA }).length);
+  assert.equal(hasScore(SHA), false);
+  assert.equal(hasScore(next), false);
 });
 
 test("bench: old reports use the bench's own score names, never text", () => {

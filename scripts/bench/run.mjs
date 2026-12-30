@@ -1,8 +1,6 @@
 // Network and real inference are opt-in. Each candidate gets a fresh browser and a hard deadline.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { cpus, platform, release } from "node:os";
 import { delimiter } from "node:path";
 import { existsSync } from "node:fs";
@@ -16,7 +14,8 @@ import { engineScript } from "../../src/tools/engine-runtime.js";
 import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
 import { guardArgs, refuse } from "../args.mjs";
 import { checkTransferBudget, trackTransfers } from "./transfers.mjs";
-import { benchScores } from "./scores.mjs";
+import { benchCheckpoint, benchScores } from "./scores.mjs";
+import { RUN_START } from "../loop/contracts.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { GROUPS, SHIPPED } from "./tool-metrics.mjs";
 import { GUARD_TASKS } from "./guards.mjs";
@@ -121,6 +120,13 @@ for (const [task, workerFile] of Object.entries(RUNTIME_WORKERS)) {
     process.exit(1);
   }
 }
+if (!RUN_START.head) throw Error("Run the benchmark from a Git checkout.");
+const report = {
+  utc: new Date().toISOString(), head: RUN_START.head, dirty: false,
+  os: platform() + " " + release(), cpu: cpus()[0]?.model, node: process.version,
+  battery: null, physicalMobile: null, fixtureHashes: {}, results: [],
+};
+benchCheckpoint(report);
 const panelModules = tasks.some(t => PANEL_TASKS.has(t) || t === "all") ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
@@ -128,13 +134,7 @@ const origin = "http://127.0.0.1:" + port;
 const dir = (guard ? "dist/guard-" : "dist/bench-") + port;
 await mkdir(dir, { recursive: true });
 await clearFixtureCache(dir);
-const run = promisify(execFile);
-const report = {
-  utc: new Date().toISOString(), head: (await run("git", ["rev-parse", "HEAD"])).stdout.trim(),
-  os: platform() + " " + release(), cpu: cpus()[0]?.model, node: process.version,
-  origin, battery: null, physicalMobile: null, fixtureHashes: {}, results: [],
-  dirty: Boolean((await run("git", ["status", "--porcelain"])).stdout),
-};
+report.origin = origin;
 
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
@@ -253,6 +253,7 @@ for (let rep = 1; rep <= repeats; rep++) {
         await (profile ?? browser).close();
       }
       console.log(JSON.stringify(row));
+      benchCheckpoint(report);
       await writeFile(dir + "/results.json", JSON.stringify(report, null, 2) + "\n");
       scored.push(row);
     }
@@ -260,7 +261,8 @@ for (let rep = 1; rep <= repeats; rep++) {
   // Score records (docs/agent-loop.md) for every finished row, after Moonshine graded the voices.
   // A row that failed or could not be measured records skip, never pass. Each repeat appends its
   // own records as soon as it ends, so an interrupted run keeps the repeats it finished.
-  const records = scored.flatMap(row => benchScores(row));
+  const git = benchCheckpoint(report);
+  const records = scored.flatMap(row => benchScores(row, { git }));
   file = writeGateScores("bench", records).files[0] ?? file;
   total += records.length;
 }
