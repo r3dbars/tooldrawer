@@ -4,27 +4,13 @@
 // registered local tool name directly.
 import { z } from "zod";
 import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
-import { basename, extname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { extname } from "node:path";
 import { compositionFor, formatList, recordingFormats, FIND_MOMENTS_VIDEO, MAX_SPEAKERS } from "./core/composition.mjs";
 
 function mimeForSpeakerFormat(format, outputPath, mimeForTranscriptFormat) {
   const ext = typeof outputPath === "string" ? extname(outputPath).toLowerCase() : "";
   const resolved = format ?? (ext === ".srt" ? "srt" : ext === ".vtt" ? "vtt" : ext === ".txt" ? "txt" : "json");
   return mimeForTranscriptFormat(resolved);
-}
-
-function pushLocalFileLink(content, filePath, mimeType, size) {
-  if (typeof filePath !== "string" || !filePath) return;
-  const abs = resolve(filePath);
-  const link = {
-    type: "resource_link",
-    uri: pathToFileURL(abs).href,
-    name: basename(abs),
-    mimeType,
-  };
-  if (typeof size === "number") link.size = size;
-  content.push(link);
 }
 
 function mimeForRemoveMusic(result) {
@@ -43,6 +29,7 @@ export function createMediaTools({
   measured,
   enqueueInference,
   toolReply,
+  pushLocalFileLink,
   mimeForTranscriptFormat,
 }) {
   return {
@@ -103,12 +90,12 @@ export function createMediaTools({
           const reply = await toolReply("find-moments", result, "application/json", { full });
           if (Array.isArray(result?.exportedClips)) {
             for (const clip of result.exportedClips) {
-              pushLocalFileLink(reply.content, clip?.path, "video/mp4", clip?.bytes);
+              await pushLocalFileLink(reply.content, clip?.path, "video/mp4", clip?.bytes);
             }
           }
           if (Array.isArray(result?.thumbnails)) {
             for (const thumb of result.thumbnails) {
-              pushLocalFileLink(reply.content, thumb?.path, "image/jpeg", thumb?.bytes);
+              await pushLocalFileLink(reply.content, thumb?.path, "image/jpeg", thumb?.bytes);
             }
           }
           return reply;
@@ -202,7 +189,7 @@ export function createMediaTools({
           const result = await jobs.run("remove-music", { ...args, full: Boolean(full) }, { signal, onProgress });
           const reply = await toolReply("remove-music", result, mimeForRemoveMusic(result), { full });
           if (typeof result?.musicPath === "string" && result.musicPath && result.musicPath !== result.path) {
-            pushLocalFileLink(reply.content, result.musicPath, "audio/wav", result.musicBytes);
+            await pushLocalFileLink(reply.content, result.musicPath, "audio/wav", result.musicBytes);
           }
           return reply;
         }, signal);

@@ -69,6 +69,48 @@ describe("MCP calls", () => {
     return text;
   };
 
+  it("withholds a receipt if a saved file disappears before the reply and accepts a retry", async (t) => {
+    const inputPath = path.join(dir, "ferry.wav"), outputPath = path.join(dir, "ferry #1.txt");
+    const take = path.join(dir, "ferry-take.wav"), musicPath = path.join(dir, "ferry-music.wav");
+    const wav = noiseWav(2), text = "The last ferry leaves at nine.", body = Buffer.from(text + "\n");
+    await writeFile(inputPath, wav);
+    const jobs = { stop() {} };
+    await reconnect({ jobs });
+    t.after(() => reconnect());
+
+    const missing = async (name, args, result, file, data) => {
+      jobs.run = async () => {
+        await writeFile(file, data, { flag: "wx" });
+        await rm(file);
+        return result;
+      };
+      const reply = await call(name, { ...args, offline: true });
+      assert.equal(reply.isError, true, name);
+      assert.equal(reply.structuredContent.ok, false);
+      assert.equal(reply.structuredContent.error.code, "ENOENT");
+      assert.match(reply.structuredContent.error.hint, /output folder/i);
+      assert.deepEqual(reply.content.map(item => item.type), ["text"]);
+      assert.doesNotMatch(JSON.stringify(reply), /ferry|file:\/\//i);
+    };
+    const args = { inputPath, outputPath };
+    const transcript = { outputPath, text, bytes: body.length, sha256: createHash("sha256").update(body).digest("hex") };
+    await missing("transcribe", args, transcript, outputPath, body);
+    await missing("transcribe", { ...args, full: true }, { outputPath, text }, outputPath, body);
+    await missing("speak", { text, outputPath: take }, { path: take }, take, wav);
+    await writeFile(take, wav);
+    await missing("remove_music", { inputPath, stem: "both" }, { path: take, musicPath }, musicPath, wav);
+    assert.deepEqual(await readFile(take), wav);
+
+    jobs.run = async () => {
+      await writeFile(outputPath, body, { flag: "wx" });
+      return transcript;
+    };
+    const retry = await call("transcribe", { ...args, offline: true });
+    assert.equal(retry.structuredContent.path, outputPath);
+    assert.equal(retry.content[1].uri, pathToFileURL(outputPath).href);
+    assert.deepEqual(await readFile(outputPath), body);
+  });
+
   it("recovers the saved WAV on retry if cancellation arrived after the write but before the reply", async (t) => {
     const controller = new AbortController();
     const written = [];

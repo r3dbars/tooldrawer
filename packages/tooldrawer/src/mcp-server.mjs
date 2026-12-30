@@ -11,7 +11,8 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inputError } from "./core/errors.mjs";
+import { inputError, ToolError } from "./core/errors.mjs";
+import { step } from "./core/stage.mjs";
 import { runBatchCall } from "./mcp-batch.mjs";
 import { resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
@@ -67,6 +68,30 @@ function mimeForTranscriptFormat(format) {
   }
 }
 
+function throwUnavailableOutput(err) {
+  throw new ToolError("The saved file is missing or inaccessible.", {
+    code: err?.code,
+    hint: "Check the output folder, then try again with a new filename.",
+  });
+}
+
+// Even a file with a known size can disappear between the worker finishing and the reply.
+async function pushLocalFileLink(content, filePath, mimeType, bytes) {
+  if (typeof filePath !== "string" || !filePath) return;
+  const abs = resolve(filePath);
+  await step("output", async () => {
+    const file = await stat(abs).catch(throwUnavailableOutput);
+    if (!file.isFile()) throwUnavailableOutput();
+    content.push({
+      type: "resource_link",
+      uri: pathToFileURL(abs).href,
+      name: basename(abs),
+      mimeType,
+      size: typeof bytes === "number" ? bytes : file.size,
+    });
+  });
+}
+
 // A saved file is answered with a short receipt, so an agent never has to read a
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
 // `more` holds fields the short receipt leaves out but nobody should miss.
@@ -77,34 +102,7 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
   const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
 
   const content = [{ type: "text", text: JSON.stringify(structured) }];
-
-  if (rawPath) {
-    const absPath = resolve(rawPath);
-    let size =
-      typeof knownSize === "number"
-        ? knownSize
-        : typeof whole.bytes === "number"
-          ? whole.bytes
-          : undefined;
-    if (size === undefined) {
-      try {
-        size = (await stat(absPath)).size;
-      } catch {
-        // File might not exist if tool only reported a virtual path; skip size.
-      }
-    }
-    const resourceLink = {
-      type: "resource_link",
-      uri: pathToFileURL(absPath).href,
-      name: basename(absPath),
-      mimeType,
-    };
-    if (typeof size === "number") {
-      resourceLink.size = size;
-    }
-    content.push(resourceLink);
-  }
-
+  await pushLocalFileLink(content, rawPath, mimeType, knownSize ?? whole.bytes);
   return { structuredContent: structured, content };
 }
 
@@ -472,7 +470,7 @@ export function createMcpServer({
         // crossed that write, keep its receipt so an identical retry can find
         // the intact file even when the caller never received the generated name.
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
-        const wavBytes = await readFile(savedPath);
+        const wavBytes = await step("output", () => readFile(savedPath).catch(throwUnavailableOutput));
         const hash = raw?.sha256 ?? sha256Hex(wavBytes);
         const durationSec =
           typeof raw?.durationSec === "number"
@@ -850,6 +848,7 @@ export function createMcpServer({
     measured,
     enqueueInference,
     toolReply,
+    pushLocalFileLink,
     mimeForTranscriptFormat,
   });
   server.registerTool("find_moments", mediaTools.find_moments.config, mediaTools.find_moments.handler);
