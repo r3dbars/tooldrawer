@@ -31,7 +31,8 @@ test("a deleted caption word has its own undo step between corrections on the sa
   const page = globalThis.document;
   globalThis.document = { createElement: tag => new CaptionNode(tag) };
   t.after(() => { globalThis.document = page; });
-  t.mock.method(performance, "now", () => 100);
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
   const player = new Element("div");
   player.innerHTML = '<input class="scrub">';
   // Delete the next word at the caret, or select "red " and press Backspace.
@@ -44,10 +45,11 @@ test("a deleted caption word has its own undo step between corrections on the sa
     const [undo, redo] = panel.querySelectorAll(".cc-history-key");
     function edit(inputType, start, end, text, caret) {
       field.setSelectionRange(start, end);
-      field.onbeforeinput({ inputType, cancelable: true });
+      const isComposing = inputType === "insertCompositionText";
+      field.onbeforeinput({ inputType, isComposing, cancelable: !isComposing });
       field.value = text;
       field.setSelectionRange(caret, caret);
-      field.oninput({ inputType });
+      field.oninput({ inputType, isComposing });
     }
     edit("insertText", 10, 11, "A red kite!", 11);
     edit(type, 2, selectionEnd, "A kite!", 2);
@@ -63,6 +65,22 @@ test("a deleted caption word has its own undo step between corrections on the sa
     assert.deepEqual(cueAt(phrases(revised), video.currentTime).word, list[1]);
     redo.click();
     assert.deepEqual(revised, [list[0], kite, list[3]]);
+
+    function compose(word) {
+      field.setSelectionRange(2, 5);
+      field.dispatchEvent(new Event("compositionstart"));
+      edit("insertCompositionText", 2, 5, "A あか kite!", 4);
+      now += 1200;
+      edit("insertCompositionText", 2, 4, `A ${word} kite!`, 2 + word.length);
+      field.dispatchEvent(new Event("compositionend"));
+    }
+    undo.click();
+    compose("赤");
+    undo.click();
+    assert.deepEqual(revised, [list[0], list[1], kite, list[3]]);
+    compose("red"); // No net change. Redo must still restore the committed word.
+    redo.click();
+    assert.deepEqual(revised, [list[0], { ...list[1], text: "赤" }, kite, list[3]]);
   }
 });
 

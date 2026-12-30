@@ -53,13 +53,14 @@ export function transcript(words, video, play, update, keep) {
     if (list.contains(document.activeElement)) field.focus({ preventScroll: true });
     reveal(row);
   }
-  function input(row) {
+  function input(row, composition) {
     const now = performance.now();
-    if (row.deleteRange || group?.row !== row || now - group.time > 1000) {
-      past.push({ row, text: row.text, caret: row.caret ?? row.text.length });
+    const separate = row.deleteRange || composition;
+    if (separate || group?.row !== row || now - group.time > 1000) {
+      past.push(composition ?? { row, text: row.text, caret: row.caret ?? row.text.length });
       if (past.length > 100) past.shift();
     }
-    group = row.deleteRange ? null : { row, time: now };
+    group = separate ? null : { row, time: now };
     row.deleteRange = false;
     future.length = 0;
     apply(row);
@@ -184,7 +185,20 @@ export function transcript(words, video, play, update, keep) {
         else travel(future, past);
       }
     };
-    field.oninput = () => { input(row); reveal(row); };
+    let composing;
+    field.addEventListener("compositionstart", () => {
+      composing = { row, text: row.text, caret: field.selectionStart };
+    });
+    field.addEventListener("compositionend", () => {
+      if (composing && composing.text !== field.value) input(row, composing);
+      else if (row.text !== field.value) apply(row);
+      composing = null;
+    });
+    field.oninput = () => {
+      if (composing) apply(row);
+      else if (row.text !== field.value) input(row);
+      reveal(row);
+    };
     field.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); group = null; leaveField(field); }

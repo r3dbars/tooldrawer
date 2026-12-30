@@ -531,8 +531,10 @@ test("Web Audio keeps both stored tracks at the chosen speed across a seek", { t
     return [...live].map(node => [node.when, node.playbackRate.value]);
   }
   const left = speechWithHum(12), run = job(left, speechWithHum(12, 31));
+  run.ctx.cleanup = fn => t.after(fn);
   await run.done;
   const player = run.shown[0][1].children.find(node => node.tagName === "AUDIO");
+  t.after(() => { player.pause(); player.dispatch("emptied"); });
   player.error = { code: 4 };
   player.dispatch("error");
   player.playbackRate = 1.25;
@@ -548,8 +550,6 @@ test("Web Audio keeps both stored tracks at the chosen speed across a seek", { t
   player.playbackRate = 0.8;
   assert.deepEqual(await schedule(), [[3, 0.8], [3, 0.8], [9.25, 0.8], [9.25, 0.8]]);
   assert.equal([...live].at(-1).buffer.length, left.length - 10.5 * 48000);
-  player.pause();
-  player.dispatch("emptied");
 });
 
 // What the whole recording gives when the mix runs in one go.
@@ -709,6 +709,21 @@ for (const tool of ["clean-audio", "remove-music"]) {
       });
     }
 
+    await player.play();
+    audio.currentTime = player.duration;
+    starts.splice(0)[0].onended();
+    player.currentTime = 0.5;
+    await player.play();
+    assert.equal(audio.state, "running");
+    assert.deepEqual(starts.map(s => s.offset), tool === "clean-audio" ? [0.5] : [0.5, 0.5, 0.5]);
+    player.pause();
+    starts.length = 0;
+    const pending = player.play();
+    player.pause();
+    await pending;
+    assert.equal(player.paused, true);
+    assert.equal(starts.length, 0);
+    assert.equal(audio.state, "suspended");
     await player.play();
     for (const timing of ["after suspend", "before suspend", "inside ended"]) {
       let replay;

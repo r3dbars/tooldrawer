@@ -535,8 +535,8 @@ export function createThreeBusPlayer(ctx, player, {
       return Promise.reject(err);
     }
     const myGen = ++gen;
-    // On replay, queue resume even if the pending suspend still shows "running".
-    const resuming = (replay || audioCtx.state !== "running") && typeof audioCtx.resume === "function"
+    // A pending suspend can still show "running" after a seek or pause.
+    const resuming = typeof audioCtx.resume === "function"
       ? Promise.resolve(audioCtx.resume())
       : Promise.resolve();
     return resuming.then(() => {

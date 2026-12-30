@@ -382,8 +382,9 @@ test("raster passes a stream to ImageDecoder and draws the rotated frame at its 
   globalThis.document = { createElement: () => new Canvas() };
   globalThis.createImageBitmap = async () => { throw new Error("native bitmap unavailable"); };
   let source, decoderClosed = false, frameClosed = false;
+  const types = [];
   globalThis.ImageDecoder = class {
-    constructor({ data }) { source = data; }
+    constructor({ data, type }) { source = data; types.push(type); }
     async decode() {
       return { image: { displayWidth: 200, displayHeight: 300, codedWidth: 300, codedHeight: 200,
         close() { frameClosed = true; } } };
@@ -396,6 +397,8 @@ test("raster passes a stream to ImageDecoder and draws the rotated frame at its 
   assert.deepEqual(new Uint8Array(await new Response(source).arrayBuffer()), withIrot(HEIC_RED, 1));
   assert.deepEqual([canvas.width, canvas.height], [200, 300]);
   assert.ok(decoderClosed && frameClosed);
+  await raster(new File([file], "clipboard.HEIF", { type: "application/octet-stream" }));
+  assert.deepEqual(types, ["image/heic", "image/heic"]);
 });
 
 test("photo size, completeness and decoder selection share a single header read", async (t) => {

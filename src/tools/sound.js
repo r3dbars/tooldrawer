@@ -252,8 +252,8 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
     ended = false;
     try { ensureGraph(); } catch (err) { return Promise.reject(err); }
     const myGen = ++gen;
-    // On replay, queue resume even if the pending suspend still shows "running".
-    const resuming = (replay || audioCtx.state !== "running") && typeof audioCtx.resume === "function"
+    // A pending suspend can still show "running" after a seek or pause.
+    const resuming = typeof audioCtx.resume === "function"
       ? Promise.resolve(audioCtx.resume()) : Promise.resolve();
     return resuming.then(() => {
       if (myGen !== gen || !active) return;
@@ -264,13 +264,13 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
     });
   };
   const fbPause = () => {
+    gen++;
+    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
     if (!playing) return;
     offset = currentTime();
-    gen++;
     stopNode();
     playing = false;
     fire("pause");
-    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
   };
   const fbSeek = (t) => {
     const dur = durationFor(mode);

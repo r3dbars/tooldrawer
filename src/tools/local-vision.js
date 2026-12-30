@@ -90,7 +90,9 @@ async function decodePhoto(file, peek, maxSide, job) {
   if (typeof ImageDecoder === "function" && file instanceof Blob && looksLikeHeif(peek)) {
     let decoder;
     try {
-      decoder = new ImageDecoder({ data: file.stream(), type: file.type || "image/heic" });
+      let type = file.type || "image/heic";
+      if (type === "application/octet-stream" && shouldDecodeHevc(peek)) type = "image/heic";
+      decoder = new ImageDecoder({ data: file.stream(), type });
       const { image } = await decoder.decode();
       if (first) reportOnce("input_decode", first, { fallback: true });
       return image;
