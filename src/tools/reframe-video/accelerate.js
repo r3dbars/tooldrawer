@@ -6,24 +6,18 @@
 // The other models stay on the processor. LeanScene, YuNet and LR-ASD's scorer are
 // no faster on a card in a whole job, and Silero gives wrong numbers there without
 // an error.
+import { softwareGpu } from "../software-gpu.js";
+
 const KINDS = ["validation", "out-of-memory", "internal"];
 // A card that is lost fails its run within milliseconds. A run takes well under a
 // second, but the first one also compiles, which can be slow on a small computer.
 const SETTLE_MS = 3000, RUN_MS = 20_000, START_MS = 60_000, FIND_MS = 1500;
-const SOFTWARE = /swiftshader|llvmpipe|lavapipe|softpipe|\bwarp\b|basic render|software/i;
 
 const coded = (message, code, more) => Object.assign(new Error(message), { code, ...more });
 
 // ---- Whether to try ----
 
-/** A graphics card imitated by the processor is far slower than the processor itself. */
-export function softwareGpu(adapter) {
-  const info = adapter?.info ?? adapter?.adapterInfo;
-  return !!(adapter?.isFallbackAdapter || info?.isFallbackAdapter)
-    || SOFTWARE.test([info?.vendor, info?.architecture, info?.device, info?.description].filter(Boolean).join(" "))
-    // Windows' own stand-in may give nothing but its maker. Microsoft makes no real card.
-    || /^microsoft$/i.test(info?.vendor ?? "");
-}
+export { softwareGpu };
 
 // Whether WebAssembly here can wait for the card by itself (JSPI). The build we host
 // needs that and the newer exceptions. The same check as canPause() in cutout-gpu.js.

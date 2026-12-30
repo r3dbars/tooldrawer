@@ -313,7 +313,22 @@ export function mountDrawer(tool, options) {
   function unavailable(message = "No file picker? Open ") {
     warn(message, options.browserLink(), " in your browser.");
   }
+  // Preview, website only: with ?td_device_check=1, a tool listed in model-needs.js asks
+  // what this device can do before its first download (docs/device-check-spec.md). A file
+  // that arrives meanwhile waits. If the check cannot load, the tool opens as usual.
+  let gate;
+  const lookAtDevice = typeof __SITE_BUILD__ === "undefined" ? undefined : () => {
+    if (gate || !/td_device_check=1/.test(location.search)) return;
+    const wait = import("../ui/components/device-offer.js")
+      .then(m => m.deviceGate({ key: tool.id, hold: [hero, sample], control: ctl })).catch(() => ({}))
+      .then(done => { gate = done; });
+    gate = { wait };
+  };
   function canOpen() {
+    if (gate?.holds) {
+      gate.focus();
+      return false;
+    }
     // Checked before the picker opens, so nobody chooses a video for nothing.
     if (videoTool?.() === false) {
       recordBlock(tool.id, "runtime-blocked");
@@ -627,6 +642,7 @@ export function mountDrawer(tool, options) {
   const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
   // via: how the files arrived when the caller knows (drop, paste, other).
   const openFiles = (files, { sample, again, via, confirmed, refreshSample } = {}) => {
+    if (gate?.wait) return void gate.wait.then(() => openFiles(files, { sample, via }));
     if (!canOpen()) return;
     if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
@@ -788,6 +804,7 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      lookAtDevice?.();
       if (!blocked) warmCheck(tool.id);
       // These report the whole job, so the download can be the first part of its bar.
       if (typeof __SITE_BUILD__ !== "undefined" && /^(cut|edit|add)/.test(tool.id)) import("./one-bar.js").then(m => { oneBar = m.oneBar; }, () => {});

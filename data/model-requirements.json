@@ -1,0 +1,1603 @@
+{
+  "schemaVersion": 1,
+  "release": "660c74fe5aecaa625620d709d6dd3ed52a414353",
+  "modelNeeds": {
+    "kokoro": {
+      "key": "kokoro",
+      "tool": "voice",
+      "downloadMB": 35,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 950,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "kitten08": {
+      "key": "kitten08",
+      "tool": "voice",
+      "downloadMB": 28,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 500,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "kitten": {
+      "key": "kitten",
+      "tool": "voice",
+      "downloadMB": 24,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 500,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "phonon": {
+      "key": "phonon",
+      "tool": "voice",
+      "downloadMB": 65,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 700,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "transcribe": {
+      "key": "transcribe",
+      "tool": "transcribe",
+      "downloadMB": 21,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 950,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "cutout": {
+      "key": "cutout",
+      "tool": "cutout",
+      "downloadMB": 30,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 1600,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "clean-audio": {
+      "key": "clean-audio",
+      "tool": "clean-audio",
+      "downloadMB": 3.2,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 100,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "upscale": {
+      "key": "upscale",
+      "tool": "upscale",
+      "downloadMB": 8,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 600,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "add-captions": {
+      "key": "add-captions",
+      "tool": "add-captions",
+      "downloadMB": 547,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 2700,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "edit-video": {
+      "key": "edit-video",
+      "tool": "edit-video",
+      "downloadMB": 580,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 3200,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "reframe-video": {
+      "key": "reframe-video",
+      "tool": "reframe-video",
+      "downloadMB": 23,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 1900,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "find-moments": {
+      "key": "find-moments",
+      "tool": "find-moments",
+      "downloadMB": 89,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 800,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "identify-speakers": {
+      "key": "identify-speakers",
+      "tool": "identify-speakers",
+      "downloadMB": 83,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 1000,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    },
+    "remove-music": {
+      "key": "remove-music",
+      "tool": "remove-music",
+      "downloadMB": 43,
+      "gpu": false,
+      "f16": false,
+      "estimatedPeakMB": 1300,
+      "evidence": {
+        "downloadMB": "estimated",
+        "estimatedPeakMB": "estimated"
+      }
+    }
+  },
+  "tools": {
+    "voice": {
+      "required": [
+        "kokoro"
+      ],
+      "alternatives": [
+        "kokoro-gpu",
+        "kitten08",
+        "kitten",
+        "phonon"
+      ],
+      "optional": [],
+      "downloadBytes": 34536397,
+      "peakLoadMB": 650,
+      "peakRunMB": 950,
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "3412.3 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.voice|voice|repeat_ms|darwin"
+    },
+    "transcribe": {
+      "required": [
+        "transcribe"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 20952297,
+      "peakLoadMB": 400,
+      "peakRunMB": 950,
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "134 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.transcribe|transcribe|repeat_ms|darwin"
+    },
+    "upscale": {
+      "required": [
+        "upscale"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 4532589,
+      "peakLoadMB": 100,
+      "peakRunMB": 600,
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "296.1 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.upscale|upscale|repeat_ms|darwin"
+    },
+    "clean-audio": {
+      "required": [
+        "clean-audio"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 3175578,
+      "peakLoadMB": 45,
+      "peakRunMB": 100,
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "202.1 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.cleanup|clean-audio|repeat_ms|darwin"
+    },
+    "find-moments": {
+      "required": [
+        "find-moments"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 89260668,
+      "peakLoadMB": 450,
+      "peakRunMB": 800,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "41.8913 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.find-moments|find-moments|repeat_ms|darwin"
+    },
+    "identify-speakers": {
+      "required": [
+        "identify-speakers"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 83127731,
+      "peakLoadMB": 500,
+      "peakRunMB": 1000,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "591.41 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.identify-speakers|identify-speakers|repeat_ms|darwin"
+    },
+    "remove-music": {
+      "required": [
+        "remove-music"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 42769577,
+      "peakLoadMB": 350,
+      "peakRunMB": 1300,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "3513.7 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.remove-music|remove-music|repeat_ms|darwin"
+    },
+    "cutout": {
+      "required": [
+        "cutout"
+      ],
+      "alternatives": [],
+      "optional": [
+        "isnet"
+      ],
+      "downloadBytes": 30200774,
+      "peakLoadMB": 500,
+      "peakRunMB": 1600,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "7248.7 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.cutout|cutout|repeat_ms|darwin"
+    },
+    "add-captions": {
+      "required": [
+        "nano"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 547274039,
+      "peakLoadMB": 2100,
+      "peakRunMB": 2700,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "2676.74 ms captions repeat",
+      "speedSource": "scripts/loop/noise.json#bench.add-captions|add-captions|repeat_ms|darwin"
+    },
+    "edit-video": {
+      "required": [
+        "nano",
+        "silero",
+        "marble",
+        "fire",
+        "pyannote",
+        "ced",
+        "preprocess",
+        "clarity"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 578925688,
+      "peakLoadMB": 2400,
+      "peakRunMB": 3200,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "speed": "7777.25 ms repeat",
+      "speedSource": "scripts/loop/noise.json#bench.edit-video|edit-video|repeat_ms|darwin"
+    },
+    "reframe-video": {
+      "required": [
+        "lean",
+        "yunet",
+        "dfine",
+        "lr-asd",
+        "silero"
+      ],
+      "alternatives": [],
+      "optional": [],
+      "downloadBytes": 22883090,
+      "peakLoadMB": 700,
+      "peakRunMB": 1900,
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "evidence": {
+        "downloadBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "measured",
+        "speed": "measured"
+      },
+      "speed": "18–20 s GPU analysis per 310 s interview",
+      "speedSource": "docs/model-benchmarks.md#reframe-video-on-the-gpu"
+    }
+  },
+  "models": {
+    "kokoro": {
+      "name": "Kokoro 82M Q8",
+      "status": "live",
+      "downloadBytes": 34536397,
+      "artifactBytes": 92361116,
+      "peakLoadMB": 650,
+      "peakRunMB": 950,
+      "backends": [
+        "wasm",
+        "native",
+        "javascript"
+      ],
+      "shaderF16": "none",
+      "speed": "3412.3 ms repeat",
+      "fallbacks": [
+        "kitten08",
+        "kitten"
+      ],
+      "source": "src/tools/model-files.json",
+      "speedSource": "scripts/loop/noise.json#bench.voice|voice|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q8"
+    },
+    "kokoro-gpu": {
+      "name": "Kokoro 82M FP32",
+      "status": "live",
+      "downloadBytes": 31868965,
+      "artifactBytes": 325532232,
+      "peakLoadMB": 1350,
+      "peakRunMB": 1700,
+      "backends": [
+        "webgpu"
+      ],
+      "shaderF16": "none",
+      "speed": "1–4 s/short script",
+      "fallbacks": [
+        "kokoro"
+      ],
+      "source": "src/tools/model-files.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "skip",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "fp32"
+    },
+    "kitten08": {
+      "name": "Kitten Nano 0.8 INT8",
+      "status": "live",
+      "downloadBytes": 27648873,
+      "artifactBytes": 27648873,
+      "peakLoadMB": 250,
+      "peakRunMB": 500,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "1103.2 ms repeat",
+      "fallbacks": [
+        "kitten"
+      ],
+      "source": "src/tools/kitten.js",
+      "speedSource": "scripts/loop/noise.json#bench.voice.kitten08|voice|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "int8"
+    },
+    "kitten": {
+      "name": "Kitten Nano 0.2",
+      "status": "live",
+      "downloadBytes": 23814450,
+      "artifactBytes": 23814450,
+      "peakLoadMB": 250,
+      "peakRunMB": 500,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "1011.5 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/kitten.js",
+      "speedSource": "scripts/loop/noise.json#bench.voice.kitten|voice|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "phonon": {
+      "name": "Phonon 31M Q8",
+      "status": "flagged",
+      "downloadBytes": 64794953,
+      "artifactBytes": 64794953,
+      "peakLoadMB": 400,
+      "peakRunMB": 700,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "1–5 s/short script",
+      "fallbacks": [
+        "kitten"
+      ],
+      "source": "src/tools/phonon.js",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q8"
+    },
+    "transcribe": {
+      "name": "Moonshine Tiny Q8",
+      "status": "live",
+      "downloadBytes": 20952297,
+      "artifactBytes": 31942701,
+      "peakLoadMB": 400,
+      "peakRunMB": 950,
+      "backends": [
+        "wasm",
+        "javascript",
+        "native"
+      ],
+      "shaderF16": "none",
+      "speed": "134 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/model-files.json",
+      "speedSource": "scripts/loop/noise.json#bench.transcribe|transcribe|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q8"
+    },
+    "clean-audio": {
+      "name": "RNNoise",
+      "status": "live",
+      "downloadBytes": 3175578,
+      "artifactBytes": 4827304,
+      "peakLoadMB": 45,
+      "peakRunMB": 100,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "202.1 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/model-files.json",
+      "speedSource": "scripts/loop/noise.json#bench.cleanup|clean-audio|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "cutout": {
+      "name": "OR-MBG Q8",
+      "status": "live",
+      "downloadBytes": 30200774,
+      "artifactBytes": 44315205,
+      "peakLoadMB": 500,
+      "peakRunMB": 1600,
+      "backends": [
+        "wasm",
+        "webgpu",
+        "native"
+      ],
+      "shaderF16": "optional",
+      "speed": "7248.7 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/model-files.json",
+      "speedSource": "scripts/loop/noise.json#bench.cutout|cutout|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q8 CPU, fp16 or fp32 GPU"
+    },
+    "isnet": {
+      "name": "IS-Net FP32 (conditional)",
+      "status": "live",
+      "downloadBytes": 38615315,
+      "artifactBytes": 178648008,
+      "peakLoadMB": 850,
+      "peakRunMB": 1800,
+      "backends": [
+        "wasm",
+        "native"
+      ],
+      "shaderF16": "none",
+      "speed": "2–10 s/photo",
+      "fallbacks": [],
+      "source": "src/tools/model-files.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "skip",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "fp32"
+    },
+    "upscale": {
+      "name": "Real-ESRGAN x4v3",
+      "status": "live",
+      "downloadBytes": 4532589,
+      "artifactBytes": 4866417,
+      "peakLoadMB": 100,
+      "peakRunMB": 600,
+      "backends": [
+        "wasm",
+        "webgpu",
+        "native"
+      ],
+      "shaderF16": "none",
+      "speed": "296.1 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/upscale-model.json",
+      "speedSource": "scripts/loop/noise.json#bench.upscale|upscale|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "fp32"
+    },
+    "find-moments": {
+      "name": "TinyCLIP Q8",
+      "status": "live",
+      "downloadBytes": 89260668,
+      "artifactBytes": 89260668,
+      "peakLoadMB": 450,
+      "peakRunMB": 800,
+      "backends": [
+        "wasm",
+        "native"
+      ],
+      "shaderF16": "none",
+      "speed": "41.8913 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/find-moments/origins.json",
+      "speedSource": "scripts/loop/noise.json#bench.find-moments|find-moments|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q8"
+    },
+    "identify-speakers": {
+      "name": "Nemotron 3 Diarization Q4",
+      "status": "live",
+      "downloadBytes": 83127731,
+      "artifactBytes": 83127731,
+      "peakLoadMB": 500,
+      "peakRunMB": 1000,
+      "backends": [
+        "wasm",
+        "native"
+      ],
+      "shaderF16": "none",
+      "speed": "591.41 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/identify-speakers/origins.json",
+      "speedSource": "scripts/loop/noise.json#bench.identify-speakers|identify-speakers|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q4"
+    },
+    "remove-music": {
+      "name": "SCNet FP32",
+      "status": "live",
+      "downloadBytes": 42769577,
+      "artifactBytes": 42769577,
+      "peakLoadMB": 350,
+      "peakRunMB": 1300,
+      "backends": [
+        "wasm",
+        "native"
+      ],
+      "shaderF16": "none",
+      "speed": "3513.7 ms repeat",
+      "fallbacks": [],
+      "source": "src/tools/remove-music/origins.json",
+      "speedSource": "scripts/loop/noise.json#bench.remove-music|remove-music|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "fp32"
+    },
+    "nano": {
+      "name": "Cohere Transcribe 2.0 Nano Q4",
+      "status": "live",
+      "downloadBytes": 547274039,
+      "artifactBytes": 547274039,
+      "peakLoadMB": 2100,
+      "peakRunMB": 2700,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "2676.74 ms captions repeat",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "scripts/loop/noise.json#bench.add-captions|add-captions|repeat_ms|darwin",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "probe",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "q4"
+    },
+    "silero": {
+      "name": "Silero VAD",
+      "status": "live",
+      "downloadBytes": 2204103,
+      "artifactBytes": 2204103,
+      "peakLoadMB": 35,
+      "peakRunMB": 50,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "0.17 ms/32 ms step",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "docs/model-benchmarks.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "marble": {
+      "name": "MarbleNet VAD",
+      "status": "live",
+      "downloadBytes": 456704,
+      "artifactBytes": 456704,
+      "peakLoadMB": 30,
+      "peakRunMB": 60,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "<1 s/min audio",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "fire": {
+      "name": "FireRed VAD",
+      "status": "live",
+      "downloadBytes": 2387932,
+      "artifactBytes": 2387932,
+      "peakLoadMB": 45,
+      "peakRunMB": 90,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "<1 s/min audio",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "pyannote": {
+      "name": "Pyannote segmentation 3",
+      "status": "live",
+      "downloadBytes": 5986908,
+      "artifactBytes": 5986908,
+      "peakLoadMB": 70,
+      "peakRunMB": 180,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "1–5 s/min audio",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "ced": {
+      "name": "CED Tiny",
+      "status": "live",
+      "downloadBytes": 6681767,
+      "artifactBytes": 6681767,
+      "peakLoadMB": 80,
+      "peakRunMB": 180,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "1–5 s/min audio",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "preprocess": {
+      "name": "ONNX ASR preprocessors",
+      "status": "live",
+      "downloadBytes": 340379,
+      "artifactBytes": 340379,
+      "peakLoadMB": 20,
+      "peakRunMB": 50,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "<1 s/min audio",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/origins.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "clarity": {
+      "name": "Clarity filler detector",
+      "status": "live",
+      "downloadBytes": 13593856,
+      "artifactBytes": 13593856,
+      "peakLoadMB": 120,
+      "peakRunMB": 240,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "<1 s/window",
+      "fallbacks": [],
+      "source": "src/tools/edit-video/clarity-origin.json",
+      "speedSource": "docs/model-requirements.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "estimated"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "lean": {
+      "name": "LeanScene",
+      "status": "live",
+      "downloadBytes": 1587918,
+      "artifactBytes": 1587918,
+      "peakLoadMB": 50,
+      "peakRunMB": 100,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "1.8 ms/features batch",
+      "fallbacks": [],
+      "source": "src/tools/reframe-video/origins.json",
+      "speedSource": "docs/model-benchmarks.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "yunet": {
+      "name": "YuNet",
+      "status": "live",
+      "downloadBytes": 229738,
+      "artifactBytes": 229738,
+      "peakLoadMB": 30,
+      "peakRunMB": 65,
+      "backends": [
+        "wasm"
+      ],
+      "shaderF16": "none",
+      "speed": "7.6 ms/frame",
+      "fallbacks": [],
+      "source": "src/tools/reframe-video/origins.json",
+      "speedSource": "docs/model-benchmarks.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "unspecified"
+    },
+    "dfine": {
+      "name": "D-FINE Nano",
+      "status": "live",
+      "downloadBytes": 15434994,
+      "artifactBytes": 15434994,
+      "peakLoadMB": 160,
+      "peakRunMB": 350,
+      "backends": [
+        "wasm",
+        "webgpu"
+      ],
+      "shaderF16": "none",
+      "speed": "96/16 ms CPU/GPU frame",
+      "fallbacks": [],
+      "source": "src/tools/reframe-video/origins.json",
+      "speedSource": "docs/model-benchmarks.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "fp32"
+    },
+    "lr-asd": {
+      "name": "LR-ASD",
+      "status": "live",
+      "downloadBytes": 3426337,
+      "artifactBytes": 3426337,
+      "peakLoadMB": 180,
+      "peakRunMB": 850,
+      "backends": [
+        "wasm",
+        "webgpu"
+      ],
+      "shaderF16": "none",
+      "speed": "240/13 ms CPU/GPU front + 1.2 ms CPU back",
+      "fallbacks": [],
+      "source": "src/tools/reframe-video/origins.json",
+      "speedSource": "docs/model-benchmarks.md",
+      "evidence": {
+        "downloadBytes": "measured",
+        "artifactBytes": "measured",
+        "peakLoadMB": "estimated",
+        "peakRunMB": "estimated",
+        "speed": "measured"
+      },
+      "tiers": {
+        "phone8": "try",
+        "laptop16": "try",
+        "mac32": "try"
+      },
+      "precision": "fp32"
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      },
+      "release": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{40}$"
+      },
+      "schema": {
+        "type": "object"
+      },
+      "tools": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "$ref": "#/$defs/tool"
+        }
+      },
+      "models": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "$ref": "#/$defs/model"
+        }
+      },
+      "modelNeeds": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "$ref": "#/$defs/need"
+        }
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "release",
+      "schema",
+      "tools",
+      "models",
+      "modelNeeds"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+      "tiers": {
+        "type": "object",
+        "properties": {
+          "phone8": {
+            "enum": [
+              "try",
+              "probe",
+              "skip"
+            ]
+          },
+          "laptop16": {
+            "enum": [
+              "try",
+              "probe",
+              "skip"
+            ]
+          },
+          "mac32": {
+            "enum": [
+              "try",
+              "probe",
+              "skip"
+            ]
+          }
+        },
+        "required": [
+          "phone8",
+          "laptop16",
+          "mac32"
+        ],
+        "additionalProperties": false
+      },
+      "tool": {
+        "type": "object",
+        "properties": {
+          "downloadBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "peakLoadMB": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "peakRunMB": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tiers": {
+            "$ref": "#/$defs/tiers"
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "optional": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "downloadBytes": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "peakLoadMB": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "peakRunMB": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "speed": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              }
+            },
+            "required": [
+              "downloadBytes",
+              "peakLoadMB",
+              "peakRunMB",
+              "speed"
+            ],
+            "additionalProperties": false
+          },
+          "speed": {
+            "type": "string",
+            "minLength": 1
+          },
+          "speedSource": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "downloadBytes",
+          "peakLoadMB",
+          "peakRunMB",
+          "tiers",
+          "required",
+          "alternatives",
+          "optional",
+          "evidence",
+          "speed",
+          "speedSource"
+        ],
+        "additionalProperties": false
+      },
+      "model": {
+        "type": "object",
+        "properties": {
+          "downloadBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "peakLoadMB": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "peakRunMB": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tiers": {
+            "$ref": "#/$defs/tiers"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "live",
+              "flagged"
+            ]
+          },
+          "artifactBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "wasm",
+                "webgpu",
+                "native",
+                "mlx",
+                "javascript"
+              ]
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "shaderF16": {
+            "enum": [
+              "none",
+              "optional",
+              "required"
+            ]
+          },
+          "precision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "speed": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "companion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "speedSource": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "downloadBytes": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "peakLoadMB": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "peakRunMB": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "artifactBytes": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "speed": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              }
+            },
+            "required": [
+              "downloadBytes",
+              "peakLoadMB",
+              "peakRunMB",
+              "artifactBytes",
+              "speed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "downloadBytes",
+          "peakLoadMB",
+          "peakRunMB",
+          "tiers",
+          "name",
+          "status",
+          "artifactBytes",
+          "backends",
+          "shaderF16",
+          "precision",
+          "speed",
+          "fallbacks",
+          "source",
+          "speedSource",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "need": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tool": {
+            "type": "string",
+            "minLength": 1
+          },
+          "downloadMB": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "gpu": {
+            "type": "boolean"
+          },
+          "f16": {
+            "type": "boolean"
+          },
+          "estimatedPeakMB": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "downloadMB": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "estimatedPeakMB": {
+                "enum": [
+                  "measured",
+                  "estimated"
+                ]
+              },
+              "peakMB": {
+                "const": "measured"
+              }
+            },
+            "required": [
+              "downloadMB",
+              "estimatedPeakMB"
+            ],
+            "additionalProperties": false
+          },
+          "peakMB": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "key",
+          "tool",
+          "downloadMB",
+          "gpu",
+          "f16",
+          "estimatedPeakMB",
+          "evidence"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "required": [
+            "peakMB"
+          ]
+        },
+        "then": {
+          "properties": {
+            "evidence": {
+              "required": [
+                "peakMB"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
