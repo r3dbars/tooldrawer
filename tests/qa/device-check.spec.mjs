@@ -123,6 +123,54 @@ test("@edit-video device check: a computer short of memory can open the sample w
   await expect(panel.locator(".ev-text .cut"), "the sample keeps its edits").toHaveCount(2);
 });
 
+// Opens the picker with the keyboard and closes it with no file. A native picker takes the
+// focus with it. Where it should land: "Focus after a wait" in the component guide.
+async function closePicker(page, panel, choose) {
+  await choose.focus();
+  const picker = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await picker;
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(choose).not.toBeFocused();
+  await panel.locator('input[type="file"]').first().dispatchEvent("cancel");
+}
+
+test("@edit-video @keyboard device check: closing the picker with no file puts the keyboard back on Choose a video", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { panel, offer, choose } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 16 });
+    Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { configurable: true, get: () => 8 });
+  });
+  await expect(offer).toContainText("Your device can run this for free.");
+  await closePicker(page, panel, choose);
+  await expectFocusRing(choose);
+  await shot(page, "focus-after-picker");
+});
+
+test("@edit-video @keyboard device check: Cancel puts the keyboard on Transcribe again, and closing the picker after it on Choose a video", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { panel, offer, choose, key } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
+  }, waits);
+  await key("Try anyway").focus();
+  await page.keyboard.press("Enter");
+  await expectFocusRing(choose);
+  await panel.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+  await expect(key("Cancel")).toBeVisible();
+  await key("Cancel").focus();
+  await page.keyboard.press("Enter");
+  await expect(key("Cancel")).toBeHidden();
+  await expect(key("Transcribe again")).toBeVisible();
+  await expectFocusRing(key("Transcribe again"));
+  await shot(page, "focus-after-cancel");
+  await closePicker(page, panel, choose);
+  await expectFocusRing(choose);
+  await expect(key("Transcribe again"), "the stopped video can still be tried again").toBeVisible();
+  await expect(key("Transcribe again")).toBeEnabled();
+  await expect(offer).toHaveCount(0);
+  await shot(page, "focus-after-cancel-then-picker");
+});
+
 test("@edit-video device check: Check again reads the device again", async ({ page }) => {
   const { models, offer, choose, key } = await open(page, () => {
     Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 16 });
