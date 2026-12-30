@@ -834,12 +834,7 @@ async function runBuild({ force = false } = {}) {
     }
     const js = patch(outMap.get("tools"), /* no compactChat: it makes the compressed download larger */ "the website bundle", "__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const chunkOf = file => {
-      const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
-      if (!hit) throw Error("No chunk for " + file + ". Load it with import() on the tool pages, or drop its line in scripts/site-assets.mjs.");
-      return "/" + path.basename(hit[0]);
-    };
-    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
+    const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, site.metafile.outputs);
     const siteCss = css + minifyCss(ui("add-modal.css") + ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
