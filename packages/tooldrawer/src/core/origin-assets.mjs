@@ -372,7 +372,14 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
   const files = [];
   await announceOriginDownloads(folder, expandOriginModels(pins), options);
   for (const model of expandOriginModels(pins)) {
-    const { path, cached } = await fetchOriginModel(folder, toolTitle, model, options);
+    const asset = await fetchOriginModel(folder, toolTitle, model, options);
+    const { cached } = asset, dir = originCacheDir(folder), name = model.sha256 + ".bin";
+    let { path } = asset;
+    // A fallback directory may disappear after preparation.
+    if (cached && !options.offline && path !== join(dir, name) && path !== join(getCacheDir(), name)) {
+      options.signal?.throwIfAborted();
+      path = await saveModel(dir, model.sha256, asset.bytes);
+    }
     // A model held only in memory can run now but cannot be used offline later.
     if (!path) throw new ToolError("Could not save the model for offline use.", {
       code: "cache_error",

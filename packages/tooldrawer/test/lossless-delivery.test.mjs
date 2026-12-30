@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
-import { fetchAsset } from "../src/core/assets.mjs";
+import { fetchAsset, modelFor, PREPARE_TARGETS } from "../src/core/assets.mjs";
+import { prepareCache } from "../src/core/prepare.mjs";
 import { sha256 } from "../src/core/io.mjs";
 import { expandOriginModels, fetchOriginModel, prepareOriginModels } from "../src/core/origin-assets.mjs";
 import manifest from "../src/shared/model-files.json" with { type: "json" };
@@ -87,6 +88,46 @@ for (const loader of ["fetchAsset", "fetchOriginModel"]) {
     await assert.rejects(load(), { errCode: "hash_mismatch" });
     await assert.rejects(load(true), { errCode: "offline" });
     assert.deepEqual(calls.map(c => c.gzip), [true, false, false]);
+  });
+}
+
+test("preparation survives removing the QA fallback", async t => {
+  const { load, calls } = await fixture(t, "fetchOriginModel", () => assert.fail("network"));
+  const qa = process.env.QA_MODEL_DIR;
+  await fs.writeFile(join(qa, pin.sha256 + ".bin"), raw);
+  process.env.TOOLDRAWER_CACHE_DIR = join(qa, "primary");
+  await prepareOriginModels("fixture", "Fixture", { losslessFixture: manifest.losslessFixture });
+  process.env.QA_MODEL_DIR = join(qa, "empty");
+  assert.deepEqual((await load(true)).bytes, raw);
+  assert.deepEqual(calls, []);
+});
+
+for (const fault of ["sync", "corrupt"]) {
+  test("preparation rejects an unsaved download after " + fault + " failure", async t => {
+    const { load } = await fixture(t, "fetchAsset", () => new Response(raw));
+    const [key, name] = PREPARE_TARGETS.upscale;
+    const { files } = modelFor(key), saved = files[name];
+    files[name] = { ...pin, gzip: undefined };
+    t.after(() => { files[name] = saved; });
+    const open = fs.open;
+    const mock = t.mock.method(fs, "open", async (path, ...args) => {
+      const file = await open(path, ...args);
+      if (path.endsWith(".tmp") && args[0] === "wx") {
+        if (fault === "sync") file.sync = async () => { throw Object.assign(Error("disk full"), { code: "ENOSPC" }); };
+        else file.writeFile = () => file.write(corrupt);
+      }
+      return file;
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(prepareCache("upscale"), { code: "cache_error" });
+      await assert.rejects(load(true), { errCode: "offline" });
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    await prepareCache("upscale");
+    assert.deepEqual((await load(true)).bytes, raw);
   });
 }
 
