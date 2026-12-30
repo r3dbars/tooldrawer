@@ -69,11 +69,13 @@ for (const [failure, method, field, error] of [
   ["the store stays full", "setItem", off, "QuotaExceededError"],
   ["the off flag is silently ignored", "setItem", off],
   ["the detailed opt-in survives removal", "removeItem", key],
+  ["removing the detailed opt-in throws", "removeItem", key, "SecurityError"],
   ["reading back the off flag throws", "getItem", off, "SecurityError"],
 ]) {
   test("basic opt-out keeps this page silent when " + failure, async t => {
     const local = store();
     otherTab(local)("usage", true);
+    local.setItem("td-debug", "1");
     const { m, events, controls, session, flush } = await page(t, { local, choices: true });
     const finish = m.begin("voice", "script");
     assert.ok(events.some(e => e.event === "run_started" && !e.basic));
@@ -85,14 +87,21 @@ for (const [failure, method, field, error] of [
 
     // Block just one operation. All other storage changes should still work.
     const original = local[method];
+    let attempts = 0;
     local[method] = (k, v) => {
       if (k !== field) return original(k, v);
+      attempts++;
       if (error) throw new DOMException("Blocked", error);
     };
     const basic = controls["basic-choice"];
     basic.checked = false;
     basic.dispatchEvent(new Event("change"));
     local[method] = original;
+    assert.ok(attempts > 0);
+    if (method === "setItem") {
+      assert.equal(attempts, error === "QuotaExceededError" ? 2 : 1);
+      assert.equal(local.getItem("td-debug"), "1");
+    }
     assert.equal(local.getItem(key), method === "removeItem" ? "on" : null);
     assert.equal(local.getItem(off), method === "setItem" ? null : "off");
     assert.equal(local.getItem(key + "-epoch"), null);
@@ -118,28 +127,43 @@ for (const [failure, method, field, error] of [
   });
 }
 
-test("basic opt-out retries once when removing detailed settings frees space", async t => {
-  const local = store(), change = otherTab(local);
-  change("usage", true);
-  const { setItem } = local;
-  let attempts = 0;
-  local.setItem = (k, v) => {
-    if (k === off) {
-      attempts++;
-      if (local.getItem(key)) throw new DOMException("Full", "QuotaExceededError");
-    }
-    setItem(k, v);
-  };
-  change("basic", false);
-  assert.equal(attempts, 2);
-  assert.equal(local.getItem(key), null);
-  assert.equal(local.getItem(off), "off");
-  const next = await page(t, { local });
-  next.m.begin("voice", "script")("ready");
-  next.flush();
-  assert.equal(next.m.diagnosticSummary().reporting, "off");
-  assert.deepEqual(next.events, []);
-});
+for (const blocked of [false, true]) {
+  test("basic opt-out retries after freeing space, session cleanup blocked = " + blocked, async t => {
+    const local = store();
+    otherTab(local)("usage", true);
+    local.setItem("td-debug", "1");
+    const { controls, session, events, flush } = await page(t, { local, choices: true });
+    const { setItem } = local;
+    let attempts = 0;
+    local.setItem = (k, v) => {
+      if (k === off) {
+        attempts++;
+        if (local.getItem(key)) throw new DOMException("Full", "QuotaExceededError");
+      }
+      setItem(k, v);
+    };
+    if (blocked) session.removeItem = () => { throw new DOMException("Blocked", "SecurityError"); };
+    const basic = controls["basic-choice"];
+    basic.checked = false;
+    basic.dispatchEvent(new Event("change"));
+    flush();
+    assert.equal(attempts, 2);
+    assert.equal(local.getItem(key), null);
+    assert.equal(local.getItem(off), "off");
+    assert.equal(basic.checked, false);
+    assert.equal(basic.disabled, blocked);
+    if (!blocked) assert.equal(local.getItem("td-debug"), null);
+    assert.deepEqual(events, []);
+
+    await t.test("a fresh visit stays silent", async st => {
+      const next = await page(st, { local });
+      next.m.begin("voice", "script")("ready");
+      next.flush();
+      assert.equal(next.m.diagnosticSummary().reporting, "off");
+      assert.deepEqual(next.events, []);
+    });
+  });
+}
 
 test("visit age is absolute across reloads and timestamps must be integers", async t => {
   const now = Date.now();

@@ -730,22 +730,24 @@ export const renderSupportPage = makeOriginPageRenderer({
             // A partial opt-out may have left an older detailed preference behind.
             if (!checked || choice === basic) {
               const optingOut = choice === basic && !checked;
-              // Set the off flag first for other tabs. A full store may still allow deletions.
-              let retryOff = false;
-              try {
-                if (optingOut) localStorage.setItem(off, "off");
-              } catch (error) {
-                if (error.name !== "QuotaExceededError") throw error;
-                retryOff = true;
-              } finally {
-                localStorage.removeItem(key);
-                localStorage.removeItem(key+"-epoch");
-                localStorage.removeItem("td-report-day");
-                if (choice === basic) localStorage.removeItem("td-debug");
-                sessionStorage.removeItem(key);
+              // Set the flag first for other tabs. A full store may still allow deletions.
+              let retryOff = false, failed = false;
+              if (optingOut) {
+                try { localStorage.setItem(off, "off"); }
+                catch (error) {
+                  if (error?.name === "QuotaExceededError") retryOff = true;
+                  else failed = true;
+                }
               }
+              // One blocked removal must not prevent the others or the quota retry.
+              for (const field of [key, key+"-epoch", "td-report-day"]) {
+                try { localStorage.removeItem(field); } catch { failed = true; }
+              }
+              try { sessionStorage.removeItem(key); } catch { failed = true; }
               if (retryOff) localStorage.setItem(off, "off");
-              if (localStorage.getItem(key) !== null || (optingOut && localStorage.getItem(off) !== "off")) return unavailable();
+              if (failed || localStorage.getItem(key) !== null ||
+                  (optingOut && localStorage.getItem(off) !== "off")) return unavailable();
+              if (choice === basic) localStorage.removeItem("td-debug");
             } else {
               const epoch = crypto.randomUUID();
               localStorage.setItem(key+"-epoch", epoch);
