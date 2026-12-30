@@ -44,7 +44,7 @@ async function read(cache, address, wanted) {
   const hit = await cache.match(address, { ignoreVary: true });
   if (!hit) return;
   const bytes = await hit.arrayBuffer().catch(() => null), hash = hit.headers.get(HASH);
-  if (bytes && hash && !staleRuntime(address, hit) && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
+  if (bytes?.byteLength && hash && !staleRuntime(address, hit) && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
   await cache.delete(address, { ignoreVary: true });
 }
 
@@ -66,7 +66,7 @@ async function save(cache, address, wanted) {
     if (response.status !== 200 || response.redirected) throw missing(response.status);
     if (staleRuntime(address, response)) throw Error("Video runtime is from another build");
     const bytes = await response.arrayBuffer(), hash = await digest(bytes);
-    if (!wanted || wanted === hash) return write(cache, address, bytes, response.headers, hash);
+    if (bytes.byteLength && (!wanted || wanted === hash)) return write(cache, address, bytes, response.headers, hash);
   }
   throw Error("Wrong bytes for " + new URL(address, origin).pathname);
 }
@@ -80,7 +80,7 @@ async function savePage(cache, path) {
   if (!html.includes(`src="${BUILD.script}"`) || PAGE_LINKS.some(url => !html.includes(`href="${url}"`))) {
     throw Error("Page is from another build");
   }
-  if (!html.includes('id="tool-panels"') || !html.includes("</html>")) throw Error("Incomplete tool page");
+  if (!html.includes('id="drawerList"') || !html.includes('id="tool-panels"') || !html.includes("</html>")) throw Error("Incomplete tool page");
   await write(cache, path, bytes, response.headers, await digest(bytes));
 }
 
@@ -228,7 +228,7 @@ let confirmInstall;
 const requestedModel = new Promise(resolve => { confirmInstall = resolve; });
 
 self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
-  if (!self.registration.active && self.location.search === "?auto") {
+  if (!self.registration.active && self.location.search !== "?manual") {
     const timer = setTimeout(() => confirmInstall(null), 3000);
     const model = await requestedModel;
     clearTimeout(timer);

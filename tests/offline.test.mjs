@@ -78,7 +78,7 @@ function device(network = path => get(path)) {
     if (!d.online || d.limit-- <= 0) throw new TypeError("Failed to fetch");
     return url.origin === SITE ? d.network(url.pathname + url.search) : new Response("library " + url.pathname);
   }
-  d.start = (source = code, search = "") => {
+  d.start = (source = code, search = "?manual") => {
     const on = {}, waits = [];
     const self = { location: { origin: SITE, search }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: { active: d.active } };
     vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp, setTimeout, clearTimeout });
@@ -317,6 +317,12 @@ test("an incomplete page or missing video worker leaves the last offline build u
   d.network = path => path === "/voice" ? new Response(html.split("</html>")[0]) : runtimeSite(next)(path);
   await assert.rejects(d.start(upgrade).install(), /Incomplete tool page/);
   assert.deepEqual(d.shells(), complete);
+  d.network = path => path === "/voice" ? new Response(html.replace('id="drawerList"', "")) : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /Incomplete tool page/);
+  assert.deepEqual(d.shells(), complete);
+  d.network = path => SITE + path === moments(next) ? new Response("") : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /Wrong bytes/);
+  assert.deepEqual(d.shells(), complete);
   d.network = path => SITE + path === moments(next) ? new Response("missing", { status: 404 }) : runtimeSite(next)(path);
   await assert.rejects(d.start(upgrade).install(), /HTTP 404/);
   assert.deepEqual(d.shells(), complete);
@@ -385,9 +391,9 @@ test("Clear cache wins over a second tab's queued save and a restarted controlle
 
 test("an automatic first install checks the model again after the worker script arrives", async () => {
   const d = device(), model = { bucket: compactBucket, urls: [webUpscaler.url] };
-  for (const installModel of [null, model]) {
+  for (const search of ["", "?auto"]) for (const installModel of [null, model]) {
     // With and without a broadcast, the page may still have its old keys.
-    const sw = d.start(code, "?auto");
+    const sw = d.start(code, search);
     const installing = sw.install();
     await sw.send({ installModel });
     await assert.rejects(installing, /Offline save cancelled/);
