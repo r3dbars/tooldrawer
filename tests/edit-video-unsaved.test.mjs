@@ -499,6 +499,92 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   assert.deepEqual(reports, [[id, "export", "encode_failed", "video_save"]]);
 });
 
+// Keep the real caption painter. The fake encoder records the face used on
+// either side of its async work so we can read it back from the offered file.
+async function captionSaves(t, accept = () => true) {
+  const panel = await open(t, [], "add-captions");
+  const ready = Promise.withResolvers(), saved = [];
+  let loaded = false;
+  document.fonts = { ready: ready.promise, check: font => !font.includes("InterLocal") || loaded };
+  function finishFonts(interLoaded) {
+    loaded = interLoaded;
+    ready.resolve();
+    return ready.promise;
+  }
+  const { exportVideo } = fake;
+  fake.exportVideo = async (file, kept, options) => {
+    const frames = [];
+    const context = {
+      canvas: { width: 320, height: 180 },
+      save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, strokeText() {},
+      measureText: () => ({ width: 48 }),
+      fillText() {
+        const faces = this.font.match(/InterLocal|system-ui|Georgia/g);
+        frames.push(faces.find(face => face !== "InterLocal" || loaded));
+      },
+    };
+    options.overlay(context, 0.2);
+    const result = await exportVideo(file, kept, options);
+    options.overlay(context, 0.4);
+    return { ...result, blob: new Blob([frames.join("/")]) };
+  };
+  setHostSave(async blob => { saved.push(await blob.text()); return accept(); });
+  t.after(() => setHostSave(undefined));
+  const words = new File(['[{"text":"Kite","start":0,"end":1}]'], "words.json");
+  panel.drawer.acceptFiles([clip("kite.mp4"), words]);
+  await until(() => panel.button("Save video") && !panel.container.querySelector(".output").inert);
+  return { ...panel, saved, finishFonts };
+}
+
+test("Save video replaces cached fallback captions when the font arrives", async t => {
+  const { save, saved, exports, finishFonts, leaving, pass, cleared } = await captionSaves(t);
+  await save();
+  await save();
+  assert.equal(exports.length, 1, "the fallback can be saved again while waiting");
+  await finishFonts(true);
+  assert.equal(leaving(), false, "loading a font is not an edit");
+  await save();
+  await save();
+  assert.deepEqual(saved, ["system-ui/system-ui", "system-ui/system-ui", "InterLocal/InterLocal", "InterLocal/InterLocal"]);
+  assert.equal(exports.length, 2);
+  assert.deepEqual(cleared, []);
+  await pass(61000);
+  assert.deepEqual(cleared, ["file-1"], "retire the old file after its readers finish");
+});
+
+test("a font arriving during export takes effect on retry, never halfway through a video", async t => {
+  let accepted = false;
+  const { button, save, saved, finishFonts, leaving } = await captionSaves(t, () => accepted);
+  button("Mint").click();
+  fake.hold = () => finishFonts(true);
+  await save();
+  assert.deepEqual(saved, ["system-ui/system-ui"]);
+  assert.equal(leaving(), true);
+  accepted = true;
+  await save();
+  assert.deepEqual(saved, ["system-ui/system-ui", "InterLocal/InterLocal"]);
+  assert.equal(leaving(), false);
+});
+
+test("a failed font load keeps the fallback video reusable", async t => {
+  const { save, saved, exports, finishFonts } = await captionSaves(t);
+  await save();
+  await finishFonts(false);
+  await save();
+  assert.deepEqual(saved, ["system-ui/system-ui", "system-ui/system-ui"]);
+  assert.equal(exports.length, 1);
+});
+
+test("the Editorial style keeps its cached video when Inter loads", async t => {
+  const { button, save, saved, exports, finishFonts } = await captionSaves(t);
+  button("Editorial").click();
+  await save();
+  await finishFonts(true);
+  await save();
+  assert.deepEqual(saved, ["Georgia/Georgia", "Georgia/Georgia"]);
+  assert.equal(exports.length, 1);
+});
+
 test("the next tools stay off when this panel cannot open another", async t => {
   const { load, container } = await open(t);
   await load("one.mp4");

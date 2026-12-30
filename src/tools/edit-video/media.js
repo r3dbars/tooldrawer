@@ -360,8 +360,9 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     // Two loops, one clock: both place everything by its time in the new video.
     let seen = 0, heard = sound ? 0 : total, told = -1;
     const report = () => {
-      const fraction = Math.min(1, Math.min(seen, heard) / total);
-      if (fraction - told < 0.002) return;
+      // The last frame can finish before the file has been written and checked.
+      const fraction = Math.min(0.99, Math.min(seen, heard) / total);
+      if (stop.signal.aborted || fraction - told < 0.002) return;
       told = fraction;
       onProgress(fraction);
     };
@@ -511,10 +512,13 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     await Promise.all(tasks);
     stop.signal.throwIfAborted();
     await output.finalize();
+    stop.signal.throwIfAborted();
     const blob = await store.result(format.mp4 ? "video/mp4" : "video/webm");
+    stop.signal.throwIfAborted();
     await checkSaved(blob, total, Boolean(audio));
     stop.signal.throwIfAborted();
     onProgress(1);
+    stop.signal.throwIfAborted();
     return {
       blob,
       mp4: format.mp4,
