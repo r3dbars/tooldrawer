@@ -9,6 +9,7 @@ import { begin, fileRejected, firstValue, inputGiven, metric, outcome, rememberR
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
+import { hasSound } from "./speech-cuts.js";
 import { mixInSteps } from "./mono.js";
 import { CHECKING, NO_AUDIO_TRACK, UNCHECKED } from "./check-text.js";
 import { assetBase } from "./asset-base.js";
@@ -170,6 +171,7 @@ export function createTranscribeTool({
           </div>
         </div>
         ${reviewPlayer("tx")}
+        <div class="note" id="tx-gap" hidden></div>
         <div class="tx-read">
           <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
           <div class="tx-out" id="tx-output" tabindex="0"></div>
@@ -770,7 +772,7 @@ export function createTranscribeTool({
         throw Object.assign(new Error("File too large to read"), { code: "too_large" });
       }
       const segments = [], texts = [], queue = [];
-      let begun = 0;
+      let begun = 0, gap = -1;
       let cuts = [0], head = 0, totalChunks = Infinity, durationSec, round = 0, before = 0, decoded = false;
       let heardAudio = false;
       let shown = 0;
@@ -798,7 +800,10 @@ export function createTranscribeTool({
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
           const text = texts[shown];
-          if (!text) continue;
+          if (!text) {
+            if (gap < 0 && hasSound(pcm, cuts[shown], cuts[shown + 1])) gap = shown;
+            continue;
+          }
           const last = segments.length - 1;
           // Someone who talks without pausing is cut mid-sentence. Finish the
           // sentence in the same paragraph, unless that runs past a minute.
@@ -997,6 +1002,7 @@ export function createTranscribeTool({
       if (cuts.some((cut, i) => cut !== all[i]) || !await sameSamples(pcm, whole, cuts.at(-1), breathe)) {
         round++;
         shown = processed = before = queue.length = texts.length = segments.length = 0;
+        gap = -1;
         stats.chunks = stats.empty = 0;
         cuts = [0];
       }
@@ -1037,6 +1043,11 @@ export function createTranscribeTool({
       if (site) $(".tx-deck-acts").hidden = !words;
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
+      const warning = words && gap >= 0
+        ? `Transcript may be incomplete. Check the recording from ${fmtPad(cuts[gap] / TARGET_SR)} to ${fmtPad(cuts[gap + 1] / TARGET_SR)}.`
+        : "";
+      $("#tx-gap").textContent = warning;
+      $("#tx-gap").hidden = !warning;
       if (words) firstWords();
       if (review) {
         review.hidden = !words;
@@ -1047,7 +1058,7 @@ export function createTranscribeTool({
       // Avoid shifting the action buttons under a finger after the result appears.
       setProgress(null);
       progLabel.textContent = "Done";
-      announce(words ? "Transcript ready" : outputEl.textContent);
+      announce(warning || (words ? "Transcript ready" : outputEl.textContent));
       stats.words = words;
       stats.silent = !heardAudio || undefined;
       finish(words ? "ready" : "empty",stats);

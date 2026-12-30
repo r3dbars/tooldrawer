@@ -686,10 +686,11 @@ async function processBatch({
       const succeeded = items.filter((item) => item.status === "succeeded").length;
       const failed = items.filter((item) => item.status === "failed").length;
       const pending = items.filter((item) => item.status === "pending").length;
-      const warned = items.map(item => item.outputs.map(o => o.warning).filter(Boolean));
-      const silent = warned.filter(list => list.some(isNoSpeech)).length;
+      const silent = items.filter(item => item.outputs.some(o => isNoSpeech(o.warning))).length;
+      const warned = tool => items.some(item => item.outputs.some(o => o.tool === tool && o.warning && !isNoSpeech(o.warning)));
       const warnings = [
-        warned.some(list => list.some(text => !isNoSpeech(text))) && "Check the manifest for voiceovers with skipped or spelled-out words.",
+        warned("speak") && "Check the manifest for voiceovers with skipped or spelled-out words.",
+        warned("transcribe") && "Check the manifest for transcripts that may be incomplete.",
         silent > 0 && noSpeechCount(silent),
       ].filter(Boolean);
       return {

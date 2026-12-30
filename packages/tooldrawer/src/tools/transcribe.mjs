@@ -7,11 +7,11 @@ import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } 
 import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { SPEECH_CPU } from "../core/speech-cpu.mjs";
-import { noSpeechWarning } from "../core/speech-warning.mjs";
+import { INCOMPLETE_TRANSCRIPT, noSpeechWarning } from "../core/speech-warning.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
 import { SAMPLE_RATE, roundedSubtitleCues, transcriptTime } from "../core/subtitle-clock.mjs";
 import { subtitles } from "../shared/formats.js";
-import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
+import { hasSound, speechCuts, speechSpan } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues, timedSubtitleCues } from "../shared/subtitle-cues.js";
 
 const MODEL_KEY = "moonshine-tiny-ONNX";
@@ -25,7 +25,6 @@ const MIN_CHUNK_SEC = 5;
 const MAX_CHUNK_SEC = 30;
 // speechCuts keeps at least this much for the recording's last chunk.
 const MIN_TAIL_SEC = 2;
-const SILENCE_RMS_THRESHOLD = 1e-4;
 const SILENCE_WINDOW_SAMPLES = Math.round(0.02 * SAMPLE_RATE);
 const SILENCE_TRIM_TRIGGER_SAMPLES = Math.round(0.3 * SAMPLE_RATE);
 const SILENCE_TRIM_PAD_SAMPLES = Math.round(0.15 * SAMPLE_RATE);
@@ -65,30 +64,17 @@ function normalizeChunkSec(chunkSec = DEFAULT_CHUNK_SEC) {
   return chunkSec;
 }
 
-function computeRms(samples, start = 0, end = samples.length) {
-  const length = end - start;
-  if (length <= 0) return 0;
-  let sumSq = 0;
-  for (let i = start; i < end; i++) {
-    const s = samples[i];
-    if (Number.isFinite(s)) {
-      sumSq += s * s;
-    }
-  }
-  return Math.sqrt(sumSq / length);
-}
-
 // Moonshine-Tiny emits early EOS when a chunk starts with >= ~1s of dead air.
 // Trim long leading/trailing dead silence down to a short consonant-safe pad.
 function trimChunkSilence(samples, chunkStart, chunkEnd) {
-  if (computeRms(samples, chunkStart, chunkEnd) < SILENCE_RMS_THRESHOLD) {
+  if (!hasSound(samples, chunkStart, chunkEnd)) {
     return null;
   }
 
   let firstActive = -1;
   for (let pos = chunkStart; pos < chunkEnd; pos += SILENCE_WINDOW_SAMPLES) {
     const winEnd = Math.min(chunkEnd, pos + SILENCE_WINDOW_SAMPLES);
-    if (computeRms(samples, pos, winEnd) >= SILENCE_RMS_THRESHOLD) {
+    if (hasSound(samples, pos, winEnd)) {
       firstActive = pos;
       break;
     }
@@ -98,7 +84,7 @@ function trimChunkSilence(samples, chunkStart, chunkEnd) {
   let lastActive = chunkEnd;
   for (let winEnd = chunkEnd; winEnd > firstActive; winEnd -= SILENCE_WINDOW_SAMPLES) {
     const pos = Math.max(firstActive, winEnd - SILENCE_WINDOW_SAMPLES);
-    if (computeRms(samples, pos, winEnd) >= SILENCE_RMS_THRESHOLD) {
+    if (hasSound(samples, pos, winEnd)) {
       lastActive = winEnd;
       break;
     }
@@ -552,7 +538,7 @@ export async function transcribe({
     !/[<>]/.test(captionScript) && audio.seconds > 0 && audio.seconds < clampedChunkSec;
   async function chunkTranscript() {
     const texts = [], segments = [];
-    let runtime;
+    let runtime, incomplete = false;
     try {
       for await (const chunk of speechChunks(queue, clampedChunkSec)) {
         signal?.throwIfAborted();
@@ -573,9 +559,13 @@ export async function transcribe({
             const span = speechSpan(chunk.samples, SAMPLE_RATE, part);
             if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
           }
-          heard.add(key, text, 2 * text.length + key.length);
+          // An empty answer must get another chance on the next call.
+          if (text) heard.add(key, text, 2 * text.length + key.length);
         }
-        if (!text) continue;
+        if (!text) {
+          incomplete = true;
+          continue;
+        }
         texts.push(text);
         const cueTime = (seconds) => transcriptTime(chunk.at + Math.round(seconds * SAMPLE_RATE));
         for (const cue of subtitleCues(text, chunk.samples, SAMPLE_RATE)) {
@@ -585,10 +575,11 @@ export async function transcribe({
     } finally {
       await queue.close();
     }
-    return { texts, segments };
+    return { texts, segments, incomplete };
   }
 
-  const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
+  const { texts, segments, words, analysisCached, incomplete } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
+  const warning = !segments.length ? noSpeechWarning(hasOutputPath, savedFormat) : incomplete ? INCOMPLETE_TRANSCRIPT : undefined;
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
   const cues = roundedSubtitleCues(captions, samples);
   const result = {
@@ -615,12 +606,12 @@ export async function transcribe({
 
   onProgress({
     stage: "done",
-    message: segments.length ? "Transcription complete" : "No speech detected in audio",
+    message: segments.length ? warning || "Transcription complete" : "No speech detected in audio",
     progress: 1,
   });
 
   return {
     tool: "transcribe", inputPath: absInput, outputPath: resolvedOut, model: wordTimestamps ? "cohere-transcribe-2.0-nano-ONNX" : MODEL_KEY, ...result, bytes, sha256: digest,
-    ...(!segments.length && { warning: noSpeechWarning(hasOutputPath, savedFormat) }),
+    ...(warning && { warning }),
   };
 }

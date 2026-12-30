@@ -31,6 +31,17 @@ export function speechCuts(pcm, rate, seconds = 25) {
   return cuts;
 }
 
+// An empty answer over silence is expected. Use the same level as the CLI's
+// silence trim when deciding whether a missing part needs a second listen.
+export function hasSound(samples, start, end) {
+  let sum = 0;
+  for (let i = start; i < end; i++) {
+    const sample = samples[i];
+    if (Number.isFinite(sample)) sum += sample * sample;
+  }
+  return end > start && Math.sqrt(sum / (end - start)) >= 1e-4;
+}
+
 // The recognizer can answer nothing when a chunk opens with about two seconds
 // of room noise. This is the part of a chunk that stands out from its own noise,
 // for another try. Returns [from, to] in samples, or null when there is nothing

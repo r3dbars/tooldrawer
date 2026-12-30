@@ -29,6 +29,22 @@ async function job(t, steps = ["clean-audio"]) {
   return { source, outputDir, manifest: join(outputDir, MANIFEST_NAME), execute, run, preview, planned };
 }
 
+test("a partial transcript warning survives batch resume without suggesting a voiceover issue", async t => {
+  const { run, execute } = await job(t, ["transcribe"]);
+  const warning = "Transcript may be incomplete. Check the recording for missing words.";
+  const first = await run({ execute: async (...args) => {
+    await execute(...args);
+    return { warning };
+  } });
+  const resumed = await run();
+  assert.equal(resumed.skipped, 1);
+  for (const result of [first, resumed]) {
+    assert.equal(result.items[0].outputs[0].warning, warning);
+    assert.match(result.warning, /transcript/i);
+    assert.doesNotMatch(result.warning, /voiceover/i);
+  }
+});
+
 // Only fail publication of a finished result. Staging and the lock still use the real disk.
 async function failLink(target, code, run) {
   const link = fs.link;
