@@ -209,6 +209,34 @@ for (const cause of ["expiry", "rollback", "restore", "GPC", "DNT"]) test(cause 
   assert.ok(events.some(e => e.event === "run_started" && e.visit !== old));
 });
 
+test("a recording kept across opt-out cannot claim a later file's failure or first words", async t => {
+  const local = store(), change = otherTab(local);
+  change("usage", true);
+  const { m, events, flush } = await page(t, { local });
+  const id = "transcribe";
+  m.inputGiven(id, "mic");
+  m.begin(id, "mic")("failed");
+  const resume = m.rememberRetry(id);
+
+  change("basic", false);
+  change("usage", true);
+  m.inputGiven(id, "drop");
+  m.begin(id, "file")("failed");
+  resume();
+  m.inputGiven(id, "mic", { keep: true });
+  const finish = m.begin(id, "mic", { retry: true });
+  m.firstValue(id, "first_words");
+  finish("ready");
+  flush();
+
+  const [recording, file, retry] = events.filter(e => e.event === "run_started");
+  assert.notEqual(recording.visit, file.visit);
+  assert.equal(retry.visit, file.visit);
+  assert.equal(retry.retry_of, undefined);
+  assert.equal(retry.workflow, retry.run);
+  assert.ok(!events.some(e => e.event === "ttfv"));
+});
+
 test("a model timer cannot link basic, detailed and re-enabled visits", async t => {
   const { m, events, flush } = await page(t);
   const timer = m.modelTimer("kokoro");

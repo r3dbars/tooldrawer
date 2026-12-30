@@ -1488,6 +1488,8 @@ export function createVoiceTool({
       if (background && !isSynth) finishPreparation();
     }
     if (!isSynth) return;
+    cancelRun?.();
+    cancelRun = null;
     keepMade?.();
     keepMade = null;
     playT = 0;
@@ -1531,7 +1533,7 @@ export function createVoiceTool({
   // Cancel keeps the sentences already made, as one more entry in the bounded
   // take cache. The next run finds them there like those of a finished take.
   const UNFINISHED = "unfinished";
-  let keepMade;
+  let keepMade, cancelRun;
   // The sentence with silence after it, in the waveform's own steps of 96 samples.
   function withRest(out, steps) {
     const speech = new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength);
@@ -1572,10 +1574,14 @@ export function createVoiceTool({
     trialEligible = false;
     trialSpent = true;
     changes++;
-    // One time-to-first-value clock per Generate. Text the chat supplied and nobody edited counts as prefill.
-    askedWarm = !!engine.ready;
-    inputGiven("voice", script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text");
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,retry:raw === failedText || undefined,...assignment});
+    // Retry keeps the original wait and warm state. A sentence may have played before the failure.
+    const retrying = raw === failedText;
+    if (!retrying) askedWarm = !!engine.ready;
+    const kind = script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text";
+    inputGiven("voice", kind, { keep: retrying });
+    const finish = begin("voice", script ? "sample" : "script", {
+      warm: engine.ready, save_only: !autoPlay, retry: retrying || undefined, ...assignment,
+    }, { keepResult: takeCache.size > 0 });
     failedText = undefined;
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
@@ -1633,6 +1639,8 @@ export function createVoiceTool({
     if (ahead) ahead.stop = true;
     clearTimeout(releaseTimer);
     const job = ++revision;
+    // A save of the restored take must not complete this cancelled run.
+    cancelRun = () => finish("cancelled", { ...stats, ...continuity() });
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
     const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
     const sentences = native ? curSegs.map(seg => seg.text) : voiceParts(raw);
@@ -2028,7 +2036,7 @@ export function createVoiceTool({
       }
       return null;
     } finally {
-      if (job === revision) keepMade = null;
+      if (job === revision) keepMade = cancelRun = null;
       if (loading) loadEvent("cancelled");
       finish("cancelled",{...stats,...continuity()});
     }
