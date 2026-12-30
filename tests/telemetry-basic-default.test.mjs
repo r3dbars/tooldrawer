@@ -3,6 +3,8 @@
 // and the real collector. No request leaves the process: fetch is a recorder.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { SEARCH_PATHS } from "../src/search-paths.js";
 import { randomUUID } from "node:crypto";
 import { isAuditTraffic, isTestTraffic } from "../scripts/posthog-scope.mjs";
 import { collect } from "../src/worker/observability.js";
@@ -58,7 +60,7 @@ const element = tag => ({
 let instance = 0;
 // A fake page around a fresh copy of metrics.js. `embedded` makes it a chat card.
 async function page(t, { embedded = false, origin = embedded ? CARD_ORIGIN : SITE, webdriver = false, gpc, dnt,
-  local = storage(), session = storage(), referrer, search = "", pathname = "/", hash = "" } = {}) {
+  local = storage(), session = storage(), referrer, search = "", pathname = "/", hash = "", info } = {}) {
   const posts = [];
   const window = new EventTarget();
   // The address bar: replaceState rewrites it, as a browser would.
@@ -87,14 +89,15 @@ async function page(t, { embedded = false, origin = embedded ? CARD_ORIGIN : SIT
   };
   if (embedded) globals.document = { createElement: element, getElementById: () => null, querySelectorAll: () => [], body: element("body"),
     referrer: referrer ?? "" };
+  else if (info) globals.document = Object.assign(new EventTarget(), { querySelector: () => null, querySelectorAll: () => [] });
   else if (referrer !== undefined) globals.document = { referrer };
   for (const [key, value] of Object.entries(globals)) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     t.after(() => (old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]));
   }
-  const m = await import(`../src/ui/metrics.js?basic=${++instance}`);
-  m.startMetrics(embedded ? "panel" : "app", embedded);
+  const m = await import(info ?? `../src/ui/metrics.js?basic=${++instance}`);
+  if (!info) m.startMetrics(embedded ? "panel" : "app", embedded);
   const flush = () => window.dispatchEvent(new Event("pagehide"));
   const events = () => { flush(); return posts.flatMap(p => p.events); };
   return { m, posts, local, session, window, events, flush, location, addresses };
@@ -797,4 +800,28 @@ test("replayed expired audit tickets never downgrade detailed reports to unsigne
   p.flush();
   assert.ok(p.posts.some(post => post.events.some(e => e.event === "run_started")));
   assert.ok(p.posts.every(post => post.body.ticket === fresh));
+});
+
+const generated = new URL("../src/worker/html.generated.js", import.meta.url);
+test("built information pages keep guide audit links and their own detailed controls", {
+  skip: !existsSync(generated) && "run npm run build:ui first",
+}, async t => {
+  const { STATIC_ASSETS } = await import(generated);
+  const info = new URL("../public" + STATIC_ASSETS["/info.js"].file, import.meta.url);
+  const local = storage();
+  local.setItem("td-metrics-v1", "on");
+  const p = await page(t, { info, local, pathname: "/tools", search: "?td_probe=audit&td_qa_run=abc1234567" });
+  for (const path of Object.keys(SEARCH_PATHS)) {
+    const link = new URL(path, SITE);
+    const event = new Event("click");
+    Object.defineProperty(event, "target", { value: { closest: () => link } });
+    p.window.dispatchEvent(event);
+    assert.equal(link.searchParams.get("td_probe"), "audit", path);
+    assert.equal(link.searchParams.get("td_qa_run"), "abc1234567", path);
+  }
+  const controls = ["atelier.featured_tool", "extras.sound", "diagnostics.copy_report", "diagnostics.clear"];
+  for (const id of [...controls, "voice.play", "unknown.control"]) p.m.control(id);
+  const sent = p.events();
+  assert.deepEqual(sent.filter(e => e.event === "control").map(e => e.action), controls);
+  assert.ok(sent.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
 });
