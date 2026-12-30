@@ -51,12 +51,28 @@ function refMixMono(decoded) {
   return mono;
 }
 
+// Keep the reference word-based, independent of the compact browser regex.
+const openers = new Set([
+  "The", "There", "Their", "Than", "That", "Then", "They", "This", "These", "Those",
+  "He", "We", "Her", "Here", "I", "If", "In", "It", "Its", "A", "An", "As", "At",
+  "And", "On", "Or", "Our", "No", "Now", "Next", "What", "When", "Where", "Which",
+  "While", "Who", "Why", "She", "You", "But", "So", "My", "His", "How",
+]);
+
 function refContinuesSentence(text, dotIndex) {
-  const rest = text.slice(dotIndex + 1);
-  if (text[dotIndex] !== "." || !/\S/.test(rest)) return false;
+  const rest = text.slice(dotIndex + 1, dotIndex + 99);
+  if (text[dotIndex] !== "." || !rest.trim()) return false;
   if (/^[\p{L}\p{N}]/u.test(rest)) return true;
-  const word = /[\p{L}.]*$/u.exec(text.slice(Math.max(0, dotIndex - 24), dotIndex))[0];
-  return /^(?:[DM]rs?|Ms|Prof|St|vs|(?:\p{L}\.)+\p{L}|(?!I)\p{Lu})$/u.test(word);
+  const left = text.slice(Math.max(0, dotIndex - 24), dotIndex);
+  const word = /[\p{L}.]*$/u.exec(left)[0];
+  if (/^(?:Dr|Drs|Mr|Mrs|Ms|Prof|St|vs|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/.test(word)) return true;
+  if (["e.g", "i.e"].includes(word.toLowerCase())) return true;
+  if (/\d ?(?:lbs?|in)$/.test(left) || /^(?:Approx|approx)$/.test(word)) return /^\s+[\p{Ll}\p{N}$€£]/u.test(rest);
+  const dotted = /^(?:\p{L}\.)+\p{L}$/u.test(word);
+  const initial = word !== "I" && /^\p{Lu}$/u.test(word) && /^\s+(?:\p{Lu}[.\p{Ll}]|\p{Ll})/u.test(rest);
+  if (!dotted && !initial) return false;
+  const next = rest.trimStart();
+  return /^\p{Lu}\./u.test(next) || !openers.has(/^\p{L}+/u.exec(next)?.[0]);
 }
 
 function refStretch(input, rate) {
@@ -202,6 +218,9 @@ test("continuesSentence matches reference across ASCII, Unicode, surrogate pairs
     "Ms. Tran agreed.", "Ask Prof. Lee.", "Red vs. blue.", "St. Louis.", "Drs. Smith and Jones.",
     "Meet J. K. Avery.", "Nobody was faster than I. Then we left.", "A.I. systems grow.",
     "Fruit, e.g. apples.", "(i.e. later) we go.", "The U.S. economy.", "U.S.A. Next.",
+    "U.S.A. Nextdoor.", "U.S. Army.", "At 6 P.M. ET.", "At 8:05 p.m. Then we left.",
+    "E.G. When it rains.", "i.e. It worked.", "Plan B. Next we go.", "Meet J. A. Lee.",
+    "Due Oct. 12.", "It is approx. 5 km.", "It is 10 in. wide.", "It is 10 in. The end.",
     "Pi is 3.14 today.", "Visit example.com now.", 'Wait... "Stop." Then silence.',
     "Café résumé naïve. Über Straße. Москва. Αθήνα.", "É. Next", "é. Next", "𐐀. Hi", "a.𐐀",
     "x.\tNext", "x.\u00A0Next", "x.\u2003Next", "Dr.\u00A0\t", "[. Hi", "{. Hi", "`. Hi", "~. Hi",
@@ -210,6 +229,18 @@ test("continuesSentence matches reference across ASCII, Unicode, surrogate pairs
   for (const text of cases) {
     for (let i = -1; i <= text.length; i++) {
       assert.equal(continuesSentence(text, i), refContinuesSentence(text, i), `${JSON.stringify(text)} @ ${i}`);
+    }
+  }
+});
+
+test("speech boundaries distinguish complete opener words from names and longer words", () => {
+  for (const prefix of ["U.S.A.", "A.M.", "p.m.", "E.G.", "i.e.", "Dr.", "J.", "I.", "Plan B.", "É.", "5 lbs.", "Oct.", "end."]) {
+    for (const gap of [" ", "\t", "\u00a0", "\n", "   "]) {
+      for (const next of [...openers, "Nextdoor", "Thereafter", "Amy", "7", "5th", "K.", "lowercase", "Émile", "Army", "ET", "𐐀.", ""]) {
+        const text = prefix + gap + next + " today.";
+        const dot = prefix.length - 1;
+        assert.equal(continuesSentence(text, dot), refContinuesSentence(text, dot), JSON.stringify(text));
+      }
     }
   }
 });
