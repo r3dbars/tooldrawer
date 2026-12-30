@@ -729,14 +729,35 @@ export const renderSupportPage = makeOriginPageRenderer({
           try {
             // A partial opt-out may have left an older detailed preference behind.
             if (!checked || choice === basic) {
-              if (choice === basic && !checked) localStorage.setItem(off, "off");
-              localStorage.removeItem(key);
-              localStorage.removeItem(key+"-epoch");
-              localStorage.removeItem("td-report-day");
+              const optingOut = choice === basic && !checked;
+              // Set the flag first for other tabs. A full store may still allow deletions.
+              let retryOff = false, failed = false;
+              if (optingOut) {
+                try { localStorage.setItem(off, "off"); }
+                catch (error) {
+                  if (error?.name === "QuotaExceededError") retryOff = true;
+                  else failed = true;
+                }
+              }
+              // A store can allow writes but ignore removals. Disable the old
+              // detailed choice first so it cannot reappear on reload.
+              if (choice === box && !checked) {
+                try { localStorage.setItem(key, ""); } catch {}
+              }
+              // One blocked removal must not prevent the others or the quota retry.
+              const fields = [key, key+"-epoch", "td-report-day"];
+              for (const field of fields) {
+                try { localStorage.removeItem(field); } catch { failed = true; }
+              }
+              try { sessionStorage.removeItem(key); } catch { failed = true; }
+              if (retryOff) localStorage.setItem(off, "off");
+              if (failed || fields.some(k => localStorage.getItem(k) !== null) ||
+                  sessionStorage.getItem(key) !== null ||
+                  (optingOut && localStorage.getItem(off) !== "off")) return unavailable();
               if (choice === basic) localStorage.removeItem("td-debug");
-              sessionStorage.removeItem(key);
-              if (localStorage.getItem(key) !== null || (choice === basic && !checked && localStorage.getItem(off) !== "off")) return unavailable();
             } else {
+              localStorage.removeItem("td-report-day");
+              if (localStorage.getItem("td-report-day") !== null) return unavailable();
               const epoch = crypto.randomUUID();
               localStorage.setItem(key+"-epoch", epoch);
               localStorage.setItem(key,"on");
