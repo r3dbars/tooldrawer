@@ -23,6 +23,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { readArgs } from "./args.mjs";
+import { claudeEnv } from "./claude-env.mjs";
 import { HOSTED_MCP_URL, LOCAL_NAME, LOCAL_PREFETCH, REMOTE_NAME } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
@@ -112,7 +113,7 @@ async function toolsFor(entry, env) {
 // { [name]: { entry, tools, clientSays } }.
 const RUNNERS = {
   async "claude-code"(home) {
-    const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude") };
+    const env = claudeEnv({ ...process.env, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude") });
     const results = {};
     await addBoth("claude-code", { env, cwd: home });
     const list = await run("claude", ["mcp", "list"], { env, cwd: home });
