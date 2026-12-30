@@ -186,6 +186,7 @@ export async function addCaptions({
     inputs.push(path);
     const data = await readSidecar(path, true);
     captions.timings = data?.words ?? data;
+    if (/\.vtt$/i.test(path)) captions.fromVtt = true;
     if (!Array.isArray(captions.timings)) throw timingError("Choose a JSON array of timed words or a full caption result.");
     try {
       readWordTimes(captions.timings, Infinity);
@@ -310,7 +311,7 @@ async function runVideo({
         if (captions.scenes?.at(-1)?.end > duration + 0.1) throw layoutError("The layout extends past this video.");
         if (captions.timings) {
           try {
-            readWordTimes(captions.timings, duration);
+            readWordTimes(captions.timings, duration, captions.fromVtt);
           } catch {
             throw timingError();
           }

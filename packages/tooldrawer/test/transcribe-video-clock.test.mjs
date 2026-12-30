@@ -87,11 +87,29 @@ test("a collapsed final cue keeps the onset of an earlier overlapping phrase", a
   assert.deepEqual(subtitleWords(result.vtt)[1], { text: "Wait!", start: 0.35, end: 0.65 });
 });
 
+test("a final overlap uses the only available WebVTT tick", async t => {
+  const result = await timedVtt(t, [
+    { text: "Go!", start: 13 / 16000, end: 15 / 16000 },
+    { text: "Stop.", start: 14 / 16000, end: 16 / 16000 },
+  ], 16, [{ text: "Go! Stop.", start: 13 / 16000, end: 0.002 }]);
+  const words = readWordTimes(subtitleWords(result.vtt), 16 / 16000);
+  assert.deepEqual(words.map(w => w.text), ["Go!", "Stop."]);
+  assert.equal(words.at(-1).end, 0.001);
+});
+
 test("two cues in a one-millisecond track share the available time without losing words", async t => {
   const result = await timedVtt(t, [
     { text: "Go!", start: 0, end: 0.000125 },
     { text: "Stop.", start: 0.000125, end: 0.000375 },
   ], 7);
+  const parsed = subtitleWords(result.vtt);
+  assert.throws(() => readWordTimes(parsed, 7 / 16000));
+  assert.deepEqual(readWordTimes(parsed, 7 / 16000, true), [
+    { text: "Go!", start: 0, end: 3.5 / 16000 },
+    { text: "Stop.", start: 3.5 / 16000, end: 7 / 16000 },
+  ]);
+  assert.throws(() => readWordTimes(parsed, 0, true));
+  assert.throws(() => readWordTimes([{ ...parsed[0], end: 0 }, parsed[1]], 7 / 16000, true));
   assert.equal(result.durationSec, 0.001);
   assert.deepEqual(subtitleWords(result.vtt), [
     { text: "Go!", start: 0, end: 0.0005 },

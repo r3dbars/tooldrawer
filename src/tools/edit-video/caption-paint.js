@@ -2,10 +2,18 @@
 // measured after its cuts, never the original recording's clock.
 import { remapWords } from "./cut-ranges.js";
 
-export function readWordTimes(json, length) {
+export function readWordTimes(json, length, fromVtt = false) {
   const list = Array.isArray(json) ? json : json?.words;
   const invalid = () => { throw Object.assign(new Error("Choose timed words for this video. Check that each word has text, start and end times in seconds."), { plain: true, code: "unsupported_format" }); };
   if (!Array.isArray(list) || !list.length || list.length > 30000) invalid();
+  // A single WebVTT tick can outlast the whole clip. Redistribute only
+  // estimated words that would start too late. Keep JSON timings strict.
+  if (fromVtt && length > 0 && length < 0.001 && list[0]?.start === 0 &&
+      list.at(-1)?.end === 0.001 && list.at(-1).start >= length) {
+    const words = readWordTimes(list, 0.001);
+    const step = length / list.length;
+    return words.map(({ text }, i) => ({ text, start: i * step, end: i + 1 === words.length ? length : (i + 1) * step }));
+  }
   return list.map((item, i) => {
     const { text, start, end } = item ?? {};
     if (typeof text !== "string" || !text.trim() || text.length > 128 || !Number.isFinite(start) ||

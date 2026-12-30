@@ -462,7 +462,7 @@ function timedVttCues(captions, samples) {
   const collapsed = ({ start, end }) => start < end && subtitleMilliseconds(start) === subtitleMilliseconds(end);
   const durationMs = subtitleMilliseconds(transcriptTime(samples));
   if (!captions.length || !durationMs) return captions;
-  const cues = captions.some(collapsed) ? fitVttCues(captions, durationMs) : captions;
+  const cues = durationMs === 1 || captions.some(collapsed) ? fitVttCues(captions, durationMs) : captions;
   // Add Captions divides the cue evenly. Compare the last word's share with
   // the rounded overhang in samples, since a word cannot start at EOF.
   const last = cues.at(-1), perMs = SAMPLE_RATE / 1000;
