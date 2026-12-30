@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { captionWords } from "../src/core/caption-cache.mjs";
 import { subtitleWords } from "../src/core/subtitle-input.mjs";
+import { readWordTimes } from "../src/shared/caption-paint.js";
 import { encodeWav } from "../src/shared/encode-wav.js";
 import { subtitles } from "../src/shared/formats.js";
 import { transcribe } from "../src/tools/transcribe.mjs";
@@ -24,7 +25,7 @@ async function clockFolder(t) {
   return dir;
 }
 
-async function timedVtt(t, words, samples = 16000) {
+async function timedVtt(t, words, samples = 16000, segments = words) {
   const dir = await clockFolder(t);
   const inputPath = join(dir, "clip.wav"), outputPath = join(dir, "clip.vtt");
   const wav = encodeWav([new Int16Array(samples)], 16000);
@@ -33,8 +34,8 @@ async function timedVtt(t, words, samples = 16000) {
   const result = await transcribe({ inputPath, outputPath, wordTimestamps: true, offline: true });
   assert.equal(result.analysisCached, true);
   assert.deepEqual(result.words, words);
-  assert.deepEqual(result.segments, words);
-  assert.equal(result.srt, subtitles(words));
+  assert.deepEqual(result.segments, segments);
+  assert.equal(result.srt, subtitles(segments));
   assert.equal(await readFile(outputPath, "utf8"), result.vtt);
   return result;
 }
@@ -56,6 +57,34 @@ test("Add Captions can read submillisecond cues at both ends of a saved WebVTT t
     { text: "Yes.", start: 0.8, end: 0.999 },
     { text: "Done.", start: 0.999, end: 1 },
   ]);
+});
+
+test("the final word of a grouped cue starts before the unrounded video end", async t => {
+  // Both an already positive tick and a collapsed cue can put the last word at EOF.
+  for (const first of [18039, 18040]) {
+    const words = ["Try", "the", "last", "one!"].map((text, i) => ({
+      text, start: (first + i) / 16000, end: i === 3 ? 18044 / 16000 : (first + i + 1) / 16000,
+    }));
+    const result = await timedVtt(t, words, 18044, [
+      { text: "Try the last one!", start: first / 16000, end: 1.12775 },
+    ]);
+    assert.equal(result.durationSec, 1.128);
+    const reopened = readWordTimes(subtitleWords(result.vtt), 18044 / 16000);
+    assert.deepEqual(reopened.map(w => w.text), words.map(w => w.text));
+  }
+});
+
+test("a collapsed final cue keeps the onset of an earlier overlapping phrase", async t => {
+  const result = await timedVtt(t, [
+    { text: "Hello.", start: 0, end: 0.9 },
+    { text: "Wait!", start: 0.35, end: 0.65 },
+    { text: "Done.", start: 0.99975, end: 1 },
+  ], 16000, [
+    { text: "Hello.", start: 0, end: 0.35 },
+    { text: "Wait!", start: 0.35, end: 0.65 },
+    { text: "Done.", start: 0.99975, end: 1 },
+  ]);
+  assert.deepEqual(subtitleWords(result.vtt)[1], { text: "Wait!", start: 0.35, end: 0.65 });
 });
 
 test("two cues in a one-millisecond track share the available time without losing words", async t => {

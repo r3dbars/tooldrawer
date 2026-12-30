@@ -458,11 +458,24 @@ function transcriptTime(samples) {
 }
 
 // A positive word interval can round to a single instant on the WebVTT clock.
-function timedVttCues(captions, durationSec) {
+function timedVttCues(captions, samples) {
   const collapsed = ({ start, end }) => start < end && subtitleMilliseconds(start) === subtitleMilliseconds(end);
-  if (!captions.some(collapsed)) return captions;
+  const durationMs = subtitleMilliseconds(transcriptTime(samples));
+  if (!captions.length || !durationMs) return captions;
+  const cues = captions.some(collapsed) ? fitVttCues(captions, durationMs) : captions;
+  // Add Captions divides the cue evenly. Compare the last word's share with
+  // the rounded overhang in samples, since a word cannot start at EOF.
+  const last = cues.at(-1), perMs = SAMPLE_RATE / 1000;
+  const end = subtitleMilliseconds(last.end) * perMs;
+  if (durationMs > 1 && end > samples) {
+    const words = last.text.trim().split(/\s+/).length;
+    const span = end - subtitleMilliseconds(last.start) * perMs;
+    if (span <= (end - samples) * words) return fitVttCues(captions, durationMs - 1);
+  }
+  return cues;
+}
 
-  const durationMs = subtitleMilliseconds(durationSec);
+function fitVttCues(captions, durationMs) {
   const count = Math.min(captions.length, durationMs);
   const cues = [];
   let previousEnd = 0;
@@ -471,7 +484,9 @@ function timedVttCues(captions, durationSec) {
     // Reserve one millisecond per remaining cue so the last one still fits.
     const latestEnd = durationMs - (count - i - 1);
     const start = Math.min(latestEnd - 1, Math.max(previousEnd, subtitleMilliseconds(cue.start)));
-    const end = Math.min(latestEnd, Math.max(start + 1, subtitleMilliseconds(cue.end)));
+    // End an overlapping phrase when the next one starts.
+    const until = Math.min(cue.end, captions[i + 1]?.start ?? cue.end);
+    const end = Math.min(latestEnd, Math.max(start + 1, subtitleMilliseconds(until)));
     cues.push({ start: start / 1000, end: end / 1000, text: cue.text });
     previousEnd = end;
   }
@@ -621,15 +636,14 @@ export async function transcribe({
   }
 
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
-  const durationSec = transcriptTime(samples);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
   const result = {
-    durationSec,
+    durationSec: transcriptTime(samples),
     text: texts.join(" "),
     ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,
     srt: subtitles(captions, false),
-    vtt: subtitles(words ? timedVttCues(captions, durationSec) : captions, true),
+    vtt: subtitles(words ? timedVttCues(captions, samples) : captions, true),
   };
 
   let resolvedOut = null;
