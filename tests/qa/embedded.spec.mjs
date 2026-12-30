@@ -1088,7 +1088,7 @@ test("@mcp @connectors @restricted-copy Grok Bot says what plays here, its real 
   await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
 
   await frame.locator("#toolSwitch").click();
-  await expect(frame.locator("#drawer-voice em")).toHaveText("Kokoro 82M · 62 MB");
+  await expect(frame.locator("#drawer-voice em")).toHaveText("62 MB download");
   await expect(frame.locator("#drawer-cutout em")).toHaveText("On the website");
   await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
   const library = frame.locator('main[data-panel="home"]');
@@ -1167,7 +1167,7 @@ test("@mcp @connectors @restricted-copy a chat that runs the models keeps its do
   await expect(frame.locator("#v-keep")).toHaveCount(0);
   await openVoiceLibrary(frame);
   const library = frame.locator('main[data-panel="home"]');
-  await expect(library).toContainText("Text to Speech · English voices, WAV");
+  await expect(library).toContainText("Text to Speech English voices, WAV");
   await expect(library).toContainText("First use downloads about 32–35 MB");
   await expect(library).not.toContainText("not in this chat");
   await callTool(page, request, "cutout");
@@ -3531,7 +3531,7 @@ for (const large of [false, true]) {
     });
     await save.click();
     const dialog = frame.locator("dialog.host-save");
-    await expect(dialog).toContainText(large ? "32 MiB" : "This chat app can’t save files");
+    await expect(dialog).toContainText(large ? "This 34 MB file needs extra memory." : "This chat app can’t save files");
     await dialog.getByRole("link").last().click();
     await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
     await dialog.getByRole("button", { name: large ? "Cancel" : "Close" }).click();
