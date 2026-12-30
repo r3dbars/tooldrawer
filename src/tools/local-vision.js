@@ -340,9 +340,9 @@ export async function png(canvas, type = "image/png") {
   // Only an OffscreenCanvas has convertToBlob. Firefox gives it an old toBlob
   // too, which never calls back. Safari encodes a page canvas on the page's
   // own thread and freezes it, so try a worker first.
-  let blob, cleared = false;
-  if (canvas.convertToBlob) blob = await canvas.convertToBlob({ type, quality: JPG_QUALITY });
-  else {
+  let blob, cleared = canvas.getContext?.("2d")?.isContextLost?.();
+  if (!cleared && canvas.convertToBlob) blob = await canvas.convertToBlob({ type, quality: JPG_QUALITY });
+  else if (!cleared) {
     // A reset while the worker runs leaves a blank canvas even after the
     // context returns. Keep a good worker snapshot, but never reread that canvas.
     const lost = () => { cleared = true; };
@@ -478,12 +478,14 @@ export async function cutout(ctx, file) {
   // `spare` is the GPU's cutout in ordinary memory, until its PNG is made. A GPU
   // restart in between clears `pic`, and there would be nothing left to save.
   let pic, blob, input, before, subject, spare;
+  let originalLost = false;
+  original.addEventListener?.("contextlost", () => { originalLost = true; }, { once: true });
   const pixels = await cutoutOnGpu(ctx, original).catch((e) => {
     release(original);
     throw e;
   });
   // Read the file again, for when a GPU restart cleared the canvas with the photo.
-  const reread = () => raster(file, undefined, { maxSide: 4096, apart: true });
+  const reread = () => raster(file, undefined, { maxSide: 4096, apart: typeof OffscreenCanvas === "function" });
   if (pixels) {
     before = original;
     ctx.cleanup(() => release(before));
@@ -496,7 +498,7 @@ export async function cutout(ctx, file) {
     else ctx.measure?.("cutout_images", 1, 0);
   }
   if (!pic) {
-    if (pixels || ctx.gpuFailed) {
+    if (pixels || ctx.gpuFailed || originalLost) {
       release(original);
       original = await reread();
     }

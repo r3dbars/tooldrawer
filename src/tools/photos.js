@@ -270,9 +270,12 @@ async function enlarge(ctx, file, step) {
           context.imageSmoothingQuality = "high";
           context.drawImage(copy ?? photo, 0, 0, w, h);
         }
-        const result = await png(resized ?? copy ?? photo, type);
-        if (web && !resized && !disposed) saved = Promise.resolve(result);
-        return result;
+        const result = png(resized ?? copy ?? photo, type);
+        if (web && !resized && !disposed) {
+          saved = result;
+          result.catch(() => { if (saved === result) saved = null; });
+        }
+        return await result;
       } finally {
         release(resized);
         release(copy);

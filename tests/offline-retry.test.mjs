@@ -52,4 +52,16 @@ test("an open tab retries the offline save with the replacement service worker",
     ["replacement", { installModel: model }],
     ["replacement", { keep: [runtime], page: "/find-moments", model }],
   ]);
+
+  // A tab missed Clear cache while its lookup was paused.
+  const held = Promise.withResolvers(), register = t.mock.method(workers, "register");
+  workers.getRegistration = () => held.promise;
+  workers.dispatchEvent(new Event("controllerchange"));
+  await flush();
+  stand.caches.match = async () => undefined;
+  window.dispatchEvent(new Event("online"));
+  held.resolve({ active: { scriptURL: location.origin + "/sw.js" } });
+  await nextTurn();
+  await flush();
+  assert.equal(register.mock.callCount(), 0);
 });

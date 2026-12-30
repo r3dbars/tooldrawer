@@ -66,8 +66,10 @@ async function send() {
     // the models. Let the installer verify the request after the script arrives.
     // Keep the installed address on upgrades so older tabs don't switch it back.
     const site = await workers.getRegistration("/");
-    if (ready !== model || !navigator.onLine) return;
     const path = site?.active?.scriptURL === location.origin + "/sw.js" ? "/sw.js" : "/sw.js?auto";
+    // A missed clear can turn a legacy update into a first install.
+    if (path === "/sw.js" && !await stillSaved(model) && ready === model) ready = undefined;
+    if (ready !== model || !navigator.onLine) return;
     const registration = await workers.register(path, { updateViaCache: "none" });
     registration?.installing?.postMessage({ installModel: ready === model ? model : null });
     // ready can stay pending after a failed install or still name an old registration
@@ -128,7 +130,12 @@ export async function forgetOffline() {
   if (site?.active) await soon(new Promise(resolve => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = resolve;
-    site.active.postMessage({ forget: true }, [port2]);
+    try { site.active.postMessage({ forget: true }, [port2]); }
+    catch (error) {
+      port1.close();
+      if (error.name !== "InvalidStateError") throw error;
+      resolve(); // Still unregister and wipe.
+    }
   }));
   await soon(site?.unregister());
   await wipe();

@@ -139,6 +139,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   const currentTime = () => {
     const dur = durationFor(mode);
     if (!playing || !audioCtx) return Math.min(dur, Math.max(0, offset));
+    if (stored && source) return Math.min(dur, source.currentTime);
     return Math.min(dur, offset + Math.max(0, (audioCtx.currentTime - startCtxTime) * speed));
   };
   const fire = (type) => {
@@ -202,7 +203,6 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   const startNode = (myGen) => {
     if (stored) {
       setGains(mode === "original" ? 1 : 0);
-      startCtxTime = audioCtx.currentTime;
       source = stored.stream(audioCtx, gains, mode, offset, () => {
         if (myGen !== gen || !playing) return;
         offset = durationFor(mode);

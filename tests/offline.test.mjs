@@ -547,4 +547,13 @@ test("Clear cache does not wait for a worker that cannot install, and waits for 
     assert.deepEqual(log, ["unregister", "delete", "delete"]);
     assert.deepEqual([...buckets], ["somebody-else"]);
   }
+
+  buckets.add("td-offline-shell-old");
+  registration = {
+    active: { postMessage() { throw new DOMException("Replaced", "InvalidStateError"); } },
+    unregister: t.mock.fn(),
+  };
+  await forgetOffline();
+  assert.equal(registration.unregister.mock.callCount(), 1);
+  assert.deepEqual([...buckets], ["somebody-else"]);
 });

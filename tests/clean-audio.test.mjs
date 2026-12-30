@@ -550,6 +550,24 @@ test("Web Audio keeps both stored tracks at the chosen speed across a seek", { t
   player.playbackRate = 0.8;
   assert.deepEqual(await schedule(), [[3, 0.8], [3, 0.8], [9.25, 0.8], [9.25, 0.8]]);
   assert.equal([...live].at(-1).buffer.length, left.length - 10.5 * 48000);
+  run.shown[0][0].children[0].onclick(); // Original
+  player.currentTime = 0;
+  now += 0.25; // Still waiting for the seek at 0.8×.
+  const second = Promise.withResolvers(), [wav] = run.files;
+  const cuts = t.mock.method(wav, "slice", function (from, to) {
+    if (from > 44) second.resolve();
+    return Blob.prototype.slice.call(this, from, to);
+  });
+  player.playbackRate = 1.5;
+  assert.equal(player.currentTime, 0);
+  await second.promise;
+  now += 5 / 1.5 + 0.25;
+  for (const node of live) { live.delete(node); node.onended(); }
+  assert.equal(cuts.mock.callCount(), 2);
+  assert.equal(player.currentTime, 5);
+  const next = now + 5 / 1.5;
+  assert.deepEqual(await schedule(), [[now, 1.5], [now, 1.5], [next, 1.5], [next, 1.5]]);
+  assert.equal([...live].at(-1).buffer.length, left.length - 10 * 48000);
 });
 
 // What the whole recording gives when the mix runs in one go.
