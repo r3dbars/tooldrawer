@@ -373,6 +373,11 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
   await announceOriginDownloads(folder, expandOriginModels(pins), options);
   for (const model of expandOriginModels(pins)) {
     const { path, cached } = await fetchOriginModel(folder, toolTitle, model, options);
+    // A model held only in memory can run now but cannot be used offline later.
+    if (!path) throw new ToolError("Could not save the model for offline use.", {
+      code: "cache_error",
+      hint: "Free up disk space or set TOOLDRAWER_CACHE_DIR to a folder you can write to.",
+    });
     files.push({ name: model.name, sha256: model.sha256, bytes: model.bytes, path, cached });
   }
   return { cacheDir: originCacheDir(folder), files };
