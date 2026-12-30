@@ -56,8 +56,9 @@ export async function realUpscale({ width, height, rgb }, ort, session, progress
 
 // The model brightens plain tinted paper a little, except near lettering, which
 // leaves patches round the words. Put back the photo's own soft, wide color: it
-// keeps the detail the model drew and drops the drift under it. Changes `out`,
-// the enlarged RGB. Self-contained: both photo workers get it with toString().
+// keeps the detail the model drew and drops the drift under it. Then match strong
+// edges to the photo too. Changes `out`, the enlarged RGB. Self-contained: both
+// photo workers get it with toString().
 export function keepColor({ width, height, rgb }, out) {
   const n = width * height, w4 = width * 4, line = new Float32Array(Math.max(width, height)), radius = 3;
   const drift = [], soft = new Float32Array(n);
@@ -82,9 +83,7 @@ export function keepColor({ width, height, rgb }, out) {
   for (let c = 0; c < 3; c++) {
     const map = new Float32Array(n);
     for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
-      let sum = 0;
-      for (let v = 0, at = (4 * y * w4 + 4 * x) * 3 + c; v < 4; v++, at += 3 * w4) sum += out[at] + out[at + 3] + out[at + 6] + out[at + 9];
-      map[i] = (rgb[4 * i + c] - sum / 16) * soft[i];
+      map[i] = missing(i, x, y, c);
     }
     blur(map);
     drift.push(map);
@@ -92,21 +91,61 @@ export function keepColor({ width, height, rgb }, out) {
   // Clear pixels hold no color, so they do not count.
   blur(soft);
   for (const map of drift) for (let i = 0; i < n; i++) map[i] = soft[i] > 0.01 ? map[i] / soft[i] : 0;
-  // Lay each soft map over the enlargement, blending between its nearest four pixels.
-  const row = new Float64Array(width + 1);
-  for (let c = 0; c < 3; c++) for (let y = 0; y < 4 * height; y++) {
-    const map = drift[c], v = Math.min(height - 1, Math.max(0, (y + 0.5) / 4 - 0.5)), top = Math.floor(v), fy = v - top;
-    const above = top * width, below = top + 1 < height ? above + width : above;
-    for (let x = 0; x < width; x++) row[x] = map[above + x] * (1 - fy) + map[below + x] * fy;
-    row[width] = row[width - 1];
-    // Out pixels sit at -3/8, -1/8, 1/8 and 3/8 of a pixel from the middle of their source pixel.
-    for (let x = 0, k = y * w4 * 3 + c; x < width; x++, k += 12) {
-      const here = row[x], left = (x ? row[x - 1] : here) - here, right = row[x + 1] - here;
-      out[k] += here + left * 0.375;
-      out[k + 3] += here + left * 0.125;
-      out[k + 6] += here + right * 0.125;
-      out[k + 9] += here + right * 0.375;
+  // The model also draws edges too hard: black ink where the photo's is gray, with
+  // pale halos beside it. Shrunk back down, the picture should be the photo again,
+  // so add what is missing, twice, near strong edges only. Elsewhere the difference
+  // is mostly the grain and JPEG marks the model cleaned off. Colors stay within
+  // `room` levels of the photo's pixels up to two away, so no new halo appears.
+  const room = 8, low = new Float32Array(n), high = new Float32Array(n), row = new Float64Array(width + 1);
+  for (let c = 0; c < 3; c++) {
+    lay(drift[c], c, false);
+    low.fill(255);
+    high.fill(0);
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
+      if (!rgb[4 * i + 3]) continue;
+      const value = rgb[4 * i + c], right = Math.min(width - 1, x + 2), bottom = Math.min(height - 1, y + 2);
+      for (let v = Math.max(0, y - 2); v <= bottom; v++) for (let u = Math.max(0, x - 2), k = v * width + u; u <= right; u++, k++) {
+        if (value < low[k]) low[k] = value;
+        if (value > high[k]) high[k] = value;
+      }
+    }
+    for (let k = 0; k < 2; k++) {
+      const map = drift[c];
+      for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
+        // No correction up to 64 levels of contrast, all of it from 128.
+        const edge = Math.min(1, Math.max(0, (high[i] - low[i]) / 64 - 1));
+        map[i] = edge && edge * missing(i, x, y, c);
+      }
+      lay(map, c, true);
     }
   }
   return out;
+
+  // The photo's color less the average of the 16 pixels drawn for it.
+  function missing(i, x, y, c) {
+    let sum = 0;
+    for (let v = 0, at = (4 * y * w4 + 4 * x) * 3 + c; v < 4; v++, at += 3 * w4) sum += out[at] + out[at + 3] + out[at + 6] + out[at + 9];
+    return (rgb[4 * i + c] - sum / 16) * rgb[4 * i + 3] / 255;
+  }
+  // Lay a map over the enlargement, blending between its nearest four pixels.
+  function lay(map, c, limited) {
+    for (let y = 0; y < 4 * height; y++) {
+      const v = Math.min(height - 1, Math.max(0, (y + 0.5) / 4 - 0.5)), top = Math.floor(v), fy = v - top;
+      const above = top * width, below = top + 1 < height ? above + width : above, from = (y >> 2) * width;
+      for (let x = 0; x < width; x++) row[x] = map[above + x] * (1 - fy) + map[below + x] * fy;
+      row[width] = row[width - 1];
+      // Out pixels sit at -3/8, -1/8, 1/8 and 3/8 of a pixel from the middle of their source pixel.
+      for (let x = 0, k = y * w4 * 3 + c; x < width; x++, k += 12) {
+        const here = row[x], left = (x ? row[x - 1] : here) - here, right = row[x + 1] - here;
+        out[k] += here + left * 0.375;
+        out[k + 3] += here + left * 0.125;
+        out[k + 6] += here + right * 0.125;
+        out[k + 9] += here + right * 0.375;
+        // All-clear surroundings have no colors to keep to (low is still above high).
+        if (!limited || low[from + x] > high[from + x]) continue;
+        const min = low[from + x] - room, max = high[from + x] + room;
+        for (let j = k; j < k + 12; j += 3) out[j] = Math.min(max, Math.max(min, out[j]));
+      }
+    }
+  }
 }

@@ -98,7 +98,7 @@ For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 syntheti
 
 | Surface | Model | Expected picture | Source |
 | --- | --- | --- | --- |
-| Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
+| Website CPU | Real-ESRGAN 4× | 960 × 720 | Website CPU save in Chrome with the edge correction in `keepColor` |
 | Hosted chat panel | Real-ESRGAN 4× | 960 × 720 | Chrome CPU save matching the website pixels |
 | CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Decoded CLI and stdio PNGs with Detail 100 to match the browser |
 

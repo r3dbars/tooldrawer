@@ -431,6 +431,8 @@ The website, chat panels and the command line share Real-ESRGAN General x4v3 in 
 
 On a computer, the website and chat accept up to 1,024 × 1,024 pixels. Phones, tablets and the command line stop at 600,000. At those limits each RGBA buffer of the result takes 67.1 MB and 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
 
+After the model, `keepColor` in the same file matches the picture to the photo. Shrunk back down, the enlargement should be the photo again. A soft, wide correction fixes tinted paper. A second one works only near strong edges, where the model draws ink too dark with pale halos beside it. Flat areas are left alone there, so cleaned-off grain and JPEG marks stay off. Small letters the model misread stay misread.
+
 The [browser tests](browser-qa.md#photo-upscaler) cover downloaded results and host consent. Check halos and text manually.
 
 ## Gzip delivery benchmark

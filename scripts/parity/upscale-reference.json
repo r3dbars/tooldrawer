@@ -7,16 +7,16 @@
   "web": {
     "width": 960,
     "height": 720,
-    "sha256": "4aa689586d0f4748e05d1ec284075afe90def709304f3781d3492d7d350f2dfa"
+    "sha256": "6676dfe95c4205952b5563e493bd5fb3ba47da265981817349d257de875dc35e"
   },
   "panel": {
     "width": 960,
     "height": 720,
-    "sha256": "4aa689586d0f4748e05d1ec284075afe90def709304f3781d3492d7d350f2dfa"
+    "sha256": "6676dfe95c4205952b5563e493bd5fb3ba47da265981817349d257de875dc35e"
   },
   "package": {
     "width": 960,
     "height": 720,
-    "sha256": "332b51a24fdb062055c03a83ef216e1a2d7e880d7bf1174885476065c293815a"
+    "sha256": "c96a63905cf139cabf7f650d28e92f851d90ab9d55e5eabc51486e7dffacd5c4"
   }
 }
