@@ -30,7 +30,9 @@ test("a dotted abbreviation can end a sentence before a common opener", () => {
   assert.equal(at("We returned to the U.S. Then it rained.", 1), false);
   assert.equal(at("Meet at 6 P.M. ET.", 1), true);
   assert.equal(at("The U.S. Army arrived.", 1), true);
-  assert.equal(at("Try an opener, e.g. When did it start?", 1), true);
+  for (const example of ["e.g.", "E.G.", "I.E.", "i.e."]) {
+    assert.equal(at(`Try an opener, ${example} When did it start?`, 1), true);
+  }
   assert.equal(at("A statement, i.e. It worked.", 1), true);
 });
 
