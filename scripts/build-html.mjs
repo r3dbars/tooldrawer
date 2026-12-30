@@ -375,12 +375,12 @@ async function runBuild({ force = false } = {}) {
     // be older than the input fingerprint (closes H06r).
     const [
       { toolSwitch, soundSwitch },
-      { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, packManifestModule, createChatPrunePlugin },
+      { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, packManifestModule, packSearchPathsModule, createChatPrunePlugin },
       { siteAssets, inter, interDisplay },
       { buildEditVideo }, { buildMediaTools }, { buildCopyChecks },
       { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin },
       { projectLinks }, { wordmarkSvg, iconSvg }, { directoryIds },
-      { websiteApps }, { DRAWERS }, { SEARCH_PATHS }, { minify },
+      { websiteApps }, { DRAWERS }, { SEARCH_PATHS, exampleLanding }, { minify },
     ] = await Promise.all([
       import("../src/ui/components/header.js"), import("./compact-chat.mjs"), import("./site-assets.mjs"),
       import("./edit-video-asset.mjs"), import("./media-tools-asset.mjs"), import("./copy-check-asset.mjs"), import("./drawer-tools-asset.mjs"),
@@ -575,7 +575,9 @@ async function runBuild({ force = false } = {}) {
         });
       },
     };
-    const splitWebsiteTools = createWebsiteSplitPlugin({ root, studioNeeds, swapped });
+    const splitWebsiteTools = createWebsiteSplitPlugin({
+      root, studioNeeds, swapped, siteRoutes: packSearchPathsModule(SEARCH_PATHS, exampleLanding),
+    });
 
     // src/version.js reads the root package.json. Swap it for a constant so the
     // rest of package.json never ships to the page.
@@ -689,7 +691,7 @@ async function runBuild({ force = false } = {}) {
     if (dirChatBundle && !dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
     for (const key of [
       ...swaps.keys(), "chat website order", "chat search paths", "chat edition",
-      "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs",
+      "lazy registry mounts", "lazy site registry", "site routes", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs",
     ])
       if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
 

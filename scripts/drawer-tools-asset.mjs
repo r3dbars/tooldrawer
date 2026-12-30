@@ -354,7 +354,7 @@ export function buildPackedChatDrawers() {
 
 // Website bundle-splitting plugin: keeps each tool page O(1) as tools are added
 // by swapping eager catalog/mounts for lazy facades and splitting studio.js needs.
-export function createWebsiteSplitPlugin({ root, studioNeeds, swapped }) {
+export function createWebsiteSplitPlugin({ root, studioNeeds, swapped, siteRoutes }) {
   const needMap = new Map(studioNeeds.entries.map(e => [e.id, e]));
   return {
     name: "split-website-tools",
@@ -370,6 +370,11 @@ export function createWebsiteSplitPlugin({ root, studioNeeds, swapped }) {
           swapped.add("lazy site registry");
           return { path: path.join(root, "src/tools/registry-site-lazy.js") };
         }
+      });
+      // Only the standalone tool bundle uses the compact route table.
+      build.onLoad({ filter: /\/src\/search-paths\.js$/ }, () => {
+        swapped.add("site routes");
+        return { contents: siteRoutes, loader: "js" };
       });
       // Website builds are never focused directory builds; keep directoryIds out of website chunks.
       build.onResolve({ filter: /\/edition\.js$/ }, ({ path: spec, importer }) => {
