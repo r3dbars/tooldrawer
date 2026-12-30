@@ -79,6 +79,8 @@ export async function deviceGate({ key, needs = MODEL_NEEDS[key], hold = [], at 
       },
       again: () => look(true).then(() => holds ? focus() : next.focus()),
     }, saved);
+    // The keys and text get their look from the file tools' shell. Bring it where there is none.
+    if (!at.closest(".studio")) box.classList.add("studio");
     at.before(box);
   };
   const close = () => { box?.remove(); wait(false); };

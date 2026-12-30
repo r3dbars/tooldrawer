@@ -321,6 +321,7 @@ test("Remove Fillers & Pauses: a warned phone downloads nothing until Try anyway
   await settle();
   await new Promise(r => setTimeout(r, 5));
   assert.match(offer().textContent, /may close the page/);
+  assert.ok(!offer().className.includes("studio"), "the shell around it already gives its look");
   assert.deepEqual([hero.hidden, drawer.modelBusy, downloads.mock.callCount()], [true, false, 0]);
   button("Try anyway").click();
   assert.deepEqual([offer(), hero.hidden], [null, false]);
@@ -371,6 +372,7 @@ test("Text to Speech: a phone short of memory loads nothing, and is offered a sm
   tool.onActivate();
   await settle(offer);
   assert.match(offer().textContent, /^We estimate it needs about 950 MB of memory/);
+  assert.ok(offer().classList.contains("studio"), "this panel has no file-tool shell, so the message brings its look");
   assert.ok(find("Try anyway"));
   assert.equal(await load(), undefined);
   assert.equal(work.length, 0, "opening the page loads no model");

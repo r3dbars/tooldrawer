@@ -12,7 +12,20 @@ async function watch(page, answer = route => route.abort()) {
   await page.context().route(MODEL, route => { models.push(route.request().url()); return answer(route); });
   return models;
 }
-const waits = () => new Promise(() => {});
+// The panel's own code loads, and the video worker starts but never answers. Everything else waits.
+const waits = route => {
+  const url = route.request().url();
+  if (/edit-video-local/.test(url)) return route.continue();
+  return /edit-video-runtime\/worker\.js/.test(url) ? route.fulfill({ contentType: "text/javascript", body: "self.onmessage = () => {};",
+    headers: { "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": "require-corp" } }) : new Promise(() => {});
+};
+const roomy = async keys => {
+  for (const box of await keys.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))) {
+    expect(box.height, "tall enough for a thumb").toBeGreaterThanOrEqual(44);
+    expect(Math.min(box.left, innerWidth(keys) - box.right), "clear of the card's edge").toBeGreaterThanOrEqual(20);
+  }
+};
+const innerWidth = locator => locator.page().viewportSize().width;
 const shot = async (page, name) => process.env.QA_DESIGN &&
   test.info().attach(name, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
 async function open(page, change, answer) {
@@ -72,9 +85,9 @@ test("@edit-video device check: a video that arrives early waits, and Cancel and
   expect(models).toEqual([]);
   await key("Try anyway").click();
   for (let round = 1; round <= 2; round++) {
-    const before = models.length;
+    const asked = () => models.filter(url => !/edit-video-local/.test(url)).length, before = asked();
     await key("Try a sample").click();
-    await expect.poll(() => models.length, "the job asks for its model only now").toBeGreaterThan(before);
+    await expect.poll(asked, "the job asks for its model only now").toBeGreaterThan(before);
     await key("Cancel").click();
     await expect(key("Cancel")).toBeHidden();
     await expect(choose).toBeVisible();
@@ -134,11 +147,13 @@ async function openVoice(page, answer) {
 test("@voice device check: a computer short of memory switches to the smaller voice", async ({ page }) => {
   const { models, panel, offer, key } = await openVoice(page);
   await fits(page);
+  await roomy(offer.getByRole("button"));
   await shot(page, "voice-smaller");
   await key("Use a smaller voice, Luna (28 MB)").click();
   await expect(panel.locator("#v-voiceMeta")).toHaveText("Luna");
   await expect(offer).toContainText("it downloads 28 MB");
   await fits(page);
+  await shot(page, "voice-pass");
   await expect.poll(() => models.length).toBeGreaterThan(0);
   expect(models.filter(url => /Kokoro/.test(url))).toEqual([]);
 });
@@ -170,6 +185,7 @@ test("@edit-video device check: a fail gives the free fix, then the Pro placehol
   await expect(offer).toContainText("Chrome on a computer can, for free.");
   await expect(offer).toContainText("Pro would run it on ToolDrawer's server. It isn't open.");
   await expect(choose).toBeHidden();
+  await roomy(offer.getByRole("button"));
   await shot(page, "fail");
   const address = page.url();
   await key("Use Pro in the cloud").click();
