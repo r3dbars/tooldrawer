@@ -65,6 +65,22 @@ for (const oversized of [false, true]) test(`a ${oversized ? "long" : "short"} 2
   assert.deepEqual(calls.map(c => c.range), [null, range, range]);
 });
 
+test("an origin rejecting a verified range gets one full request, then works offline", async t => {
+  const head = Buffer.alloc(4 * 1024 * 1024, 23);
+  const whole = Buffer.concat([head, raw]);
+  const { calls, load } = await fixture(t, "fetchOriginModel", n => {
+    if (n === 1) return new Response(head);
+    if (n === 2) return new Response(null, { status: 416 });
+    return new Response(whole);
+  }, {
+    bytes: whole.length, sha256: sha256(whole),
+    parts: [Buffer.from(sha256(head), "hex").toString("base64"), ...pin.parts],
+  });
+  assert.deepEqual(await readFile((await load()).path), whole);
+  assert.deepEqual((await load(true)).bytes, whole);
+  assert.deepEqual(calls.map(c => c.range), [null, "bytes=" + head.length + "-", null]);
+});
+
 test("extra trailing bytes only invalidate the last block of a verified stream", async t => {
   const head = Buffer.alloc(4 * 1024 * 1024, 19);
   const whole = Buffer.concat([head, raw]);
@@ -194,11 +210,30 @@ test("a late gzip trailer error never resumes past the last byte", async t => {
   assert.deepEqual(calls, [{ gzip: true, range: null }, { gzip: false, range: null }]);
 });
 
-test("offline preparation rejects a memory-only model when the disk fills up", async t => {
+test("preparation stops before downloading if a full disk prevents locking the cache", async t => {
+  const { calls } = await fixture(t, "fetchOriginModel", () => new Response(gzip));
+  const open = fs.open;
+  const mock = t.mock.method(fs, "open", async (path, ...args) => {
+    if (path.endsWith(".lock")) throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+    return open(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(prepareOriginModels("fixture", "Fixture", { losslessFixture: manifest.losslessFixture }), {
+      code: "cache_error", errCode: "quota_exceeded", exitCode: 1, hint: /TOOLDRAWER_CACHE_DIR/,
+    });
+    assert.deepEqual(calls, []);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const code of ["ENOSPC", "EDQUOT"]) test("offline preparation reports the storage failure after " + code, async t => {
   const { load } = await fixture(t, "fetchOriginModel", () => new Response(gzip));
   const rename = fs.rename;
   const mock = t.mock.method(fs, "rename", async (from, to) => {
-    if (to.endsWith(pin.sha256 + ".bin")) throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+    if (to.endsWith(pin.sha256 + ".bin")) throw Object.assign(Error("Disk full"), { code });
     return rename(from, to);
   });
   syncBuiltinESMExports();
@@ -207,7 +242,10 @@ test("offline preparation rejects a memory-only model when the disk fills up", a
     assert.equal(transient.path, null);
     assert.deepEqual(Buffer.from(transient.bytes), raw);
     const pins = { losslessFixture: manifest.losslessFixture };
-    await assert.rejects(prepareOriginModels("fixture", "Fixture", pins), { code: "cache_error" });
+    await assert.rejects(prepareOriginModels("fixture", "Fixture", pins), {
+      code: "cache_error", errCode: "quota_exceeded", exitCode: 1, hint: /TOOLDRAWER_CACHE_DIR/,
+    });
+    await assert.rejects(load(true), { errCode: "offline" });
   } finally {
     mock.mock.restore();
     syncBuiltinESMExports();

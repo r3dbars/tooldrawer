@@ -8,7 +8,6 @@ import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" w
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifestFiles from "../shared/model-files.json" with { type: "json" };
 import upscaleModels from "../shared/upscale-model.json" with { type: "json" };
-const manifest = Object.assign(manifestFiles, upscaleModels);
 
 // Which pinned model file, weight variant and library a command ran, as the
 // same fixed labels the website sends on td_model_load (docs/telemetry-reference.md,
@@ -58,7 +57,7 @@ const videoLabels = (key, engine) => ({
     : engine === "node" ? RUNTIMES.onnx : RUNTIMES.videoChecks,
 });
 
-const entryFor = (key) => manifest[key] ?? originModels[key] ?? nativeOriginModels[key] ?? videoModels[key];
+const entryFor = (key) => manifestFiles[key] ?? upscaleModels[key] ?? originModels[key] ?? nativeOriginModels[key] ?? videoModels[key];
 
 export function revLabel(key) {
   const entry = entryFor(key);
@@ -83,7 +82,8 @@ export function modelIdentity(key, fileName, source, engine) {
   const model_variant = compact ? "compact" : /quantized/.test(fileName) || /-int8$/.test(key) ? "q8"
     : /_q4\./.test(fileName) || /-q4$/.test(key) ? "q4" : /-fp16$/.test(key) ? "fp16" : "fp32";
   // TinyCLIP can index in a browser or in Node. A cache hit alone tells us neither.
-  const runtime = Object.hasOwn(findMomentsOrigins, key) ? undefined : RUNTIMES.onnx;
+  const runtime = Object.hasOwn(findMomentsOrigins, key) ? undefined
+    : Object.hasOwn(removeMusicOrigins, key) ? RUNTIMES.videoChecks : RUNTIMES.onnx;
   return clean({ model_rev: revLabel(key), model_variant, runtime, bytes: Number(file.bytes) || 0 });
 }
 
@@ -97,7 +97,7 @@ export function bundledRnnoise() {
 
 // Every label this package can send, for the collector's test.
 export function knownLabels() {
-  const revs = [manifest, originModels, nativeOriginModels, videoModels].flatMap(Object.keys).map(revLabel);
+  const revs = [manifestFiles, upscaleModels, originModels, nativeOriginModels, videoModels].flatMap(Object.keys).map(revLabel);
   return { model_revs: [...revs, bundledRnnoise().model_rev].filter(Boolean), runtimes: Object.values(RUNTIMES).filter(Boolean) };
 }
 

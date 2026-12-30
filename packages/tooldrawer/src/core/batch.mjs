@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, rename, rm, stat, unlink, utimes } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { planBatch } from "./batch-plan.mjs";
 import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, batchStorageHint, inputError, serializeError } from "./errors.mjs";
@@ -85,7 +85,8 @@ async function readLock(path) {
   return { text, owner, mtimeMs: info.mtimeMs, age: Date.now() - Number(info.mtimeMs) };
 }
 
-async function isAbandoned(path, lock) {
+async function isAbandoned(path, lock, signal) {
+  const delay = ms => sleep(ms, undefined, { signal });
   let current = lock;
   if (!current.owner) {
     if (current.age < TRUNCATED_GRACE_MS) await delay(TRUNCATED_GRACE_MS - Math.max(0, current.age) + 25);
@@ -111,10 +112,10 @@ async function isAbandoned(path, lock) {
 
 // Check the same ownership rules as a run. Never acquire, clear or refresh a
 // lock during preview, even if a previous process left one behind.
-async function checkPreviewLock(root) {
+async function checkPreviewLock(root, signal) {
   const path = join(root, LOCK_NAME);
   const lock = await readLock(path);
-  if (lock && !await isAbandoned(path, lock)) throw batchRunning(root);
+  if (lock && !await isAbandoned(path, lock, signal)) throw batchRunning(root);
 }
 
 async function createLockFile(path, payload, token) {
@@ -147,13 +148,14 @@ async function createLockFile(path, payload, token) {
   }
 }
 
-async function takeLock(outputDir) {
+async function takeLock(outputDir, signal) {
   const path = join(outputDir, LOCK_NAME), token = randomUUID();
   const payload = JSON.stringify({ token, pid: process.pid, host: hostname() });
   // Held before the file exists, so another call here never sees it as abandoned.
   locksHeld.add(token);
   try {
     for (let tries = 0; ; tries += 1) {
+      signal?.throwIfAborted();
       try {
         await createLockFile(path, payload, token);
         break;
@@ -162,7 +164,8 @@ async function takeLock(outputDir) {
       }
       const lock = await readLock(path);
       if (!lock) continue;
-      if (tries >= 5 || !await isAbandoned(path, lock)) throw batchRunning(outputDir);
+      if (tries >= 5 || !await isAbandoned(path, lock, signal)) throw batchRunning(outputDir);
+      signal?.throwIfAborted();
       // Move it aside first. If another batch replaced it meanwhile, put theirs back.
       const aside = `${path}.${token}`;
       try {
@@ -177,6 +180,7 @@ async function takeLock(outputDir) {
     }
   } catch (err) {
     locksHeld.delete(token);
+    signal?.throwIfAborted();
     throw err;
   }
 
@@ -655,7 +659,7 @@ async function processBatch({
   }
   const root = resolve(localPath(outputDir));
   const manifestPath = join(root, MANIFEST_NAME);
-  if (dryRun) await checkPreviewLock(root);
+  if (dryRun) await checkPreviewLock(root, signal);
   const omitted = { files: 0, folders: 0 };
   // Use one snapshot for a preview. Execution only needs the old manifest
   // here for subtitle names, then it rechecks the checkpoints under the lock.
@@ -670,11 +674,12 @@ async function processBatch({
   await assertOutputFolder(root);
   const lock = await saveProgress(async () => {
     await mkdir(root, { recursive: true });
-    return takeLock(root);
+    return takeLock(root, signal);
   });
   let workDir;
   try {
     const { saved, version } = await readManifest(manifestPath);
+    signal?.throwIfAborted();
     let manifestVersion = version;
     // Files left by a run that was killed. The manifest names the folder, so
     // nothing else is ever deleted.
@@ -856,6 +861,7 @@ async function processBatch({
       if (!item.skipped) await saveOrStop("running");
     }
 
+    signal?.throwIfAborted();
     await save("running");
     workDir = join(root, workName);
     await saveProgress(() => mkdir(workDir, { mode: 0o700 }));

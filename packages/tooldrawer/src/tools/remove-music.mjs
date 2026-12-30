@@ -8,9 +8,11 @@ import { availableParallelism, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { noSamples } from "../core/audio.mjs";
+import { noteModel } from "../core/diagnostics.mjs";
 import { inputError } from "../core/errors.mjs";
 import { foundMusic } from "../core/found-music.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, withOutputGroup } from "../core/io.mjs";
+import { modelIdentity } from "../core/model-identity.mjs";
 import {
   expandOriginModels,
   fetchOriginModel,
@@ -154,7 +156,7 @@ async function loadScnetSession({ offline = false, signal, onProgress } = {}) {
         logSeverityLevel: 3,
       }),
     );
-    return { ort, session, sha256: sessionKey };
+    return { ort, session, sha256: sessionKey, identity: modelIdentity(scnetModel.key, scnetModel.file, asset.source) };
   })().catch((err) => {
     if (cachedSessionPromise === promise) {
       cachedSessionPromise = null;
@@ -246,7 +248,8 @@ export async function removeMusic({
 
     onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
     signal?.throwIfAborted();
-    const { ort, session } = await loadScnetSession({ offline, signal, onProgress });
+    const { ort, session, identity } = await loadScnetSession({ offline, signal, onProgress });
+    noteModel(identity);
     signal?.throwIfAborted();
 
     const runModelChunk = (specData, dims) =>
