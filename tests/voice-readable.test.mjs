@@ -92,6 +92,15 @@ test("length cuts keep units and currency scales with the numbers they change", 
   }
 });
 
+test("a clock can end a sentence or continue it", () => {
+  const parts = ["Dr. Vale paid $3.50 at 8:05 p.m.", "Then we met at 8:05 p.m. sharp."];
+  for (const split of [splitSentences, voiceParts]) {
+    const starts = [];
+    assert.deepEqual(split(parts.join(" "), starts), parts);
+    assert.deepEqual(starts, [SENTENCE, SENTENCE]);
+  }
+});
+
 test("length cuts keep am and pm with the clock time so the reader spells them out", () => {
   const say = text => phonemes(speechText(text), { am: "AE1 M" });
   for (const time of ["7 am", "12 PM", "8:05 p.m.", "11:30 A.M."]) {
