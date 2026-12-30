@@ -142,3 +142,15 @@ test("MP4 and M4V transcripts keep the half second before the audio track starts
     assert.deepEqual(saved.words, words);
   }
 });
+
+test("scripted subtitles survive re-import when the entire WAV fits inside one tick", async t => {
+  const dir = await clockFolder(t);
+  const inputPath = join(dir, "short.wav");
+  await writeFile(inputPath, Buffer.from(await encodeWav([new Int16Array(7).fill(2400)], 16000).arrayBuffer()));
+  for (const ext of ["vtt", "srt"]) {
+    const outputPath = join(dir, "short." + ext);
+    await transcribe({ inputPath, outputPath, captionScript: "Hi.", offline: true });
+    const words = subtitleWords(await readFile(outputPath, "utf8"));
+    assert.deepEqual(readWordTimes(words, 7 / 16000, true), [{ text: "Hi.", start: 0, end: 7 / 16000 }]);
+  }
+});

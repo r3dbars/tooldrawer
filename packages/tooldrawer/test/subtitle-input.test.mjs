@@ -163,3 +163,16 @@ test("a one-tick caption can be exported and reopened on a seven-sample clip", a
     assert.throws(() => readWordTimes(subtitleWords(file), 7 / SAMPLE_RATE));
   }
 });
+
+test("re-exported caption words fit the fractional final sample", async () => {
+  const { captionCues, roundedSubtitleCues } = await import("../src/core/subtitle-clock.mjs");
+  const length = 1.00066;
+  const words = readWordTimes([{ text: "a", start: 1, end: 1.0002 },
+    { text: "b", start: 1.0002, end: 1.0004 }, { text: "c", start: 1.0004, end: length }], length);
+  for (const vtt of [false, true]) {
+    const saved = subtitles(captionCues(words), vtt);
+    assert.deepEqual(readWordTimes(subtitleWords(saved), length, true).map(w => w.text), ["a", "b", "c"]);
+    const collapsed = roundedSubtitleCues([{ text: "Go.", start: 1, end: 1 }], 16000);
+    assert.equal(readWordTimes(subtitleWords(subtitles(collapsed, vtt)), 1, true)[0].text, "Go.");
+  }
+});

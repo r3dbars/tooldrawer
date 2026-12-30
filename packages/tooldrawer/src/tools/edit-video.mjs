@@ -208,11 +208,9 @@ export async function addCaptions({
   }
   const result = await runVideo(options, parts, captions, inputs);
   if (result.words) {
-    const { phrases, subtitles } = await import("../shared/formats.js");
-    const { roundedSubtitleCues, SAMPLE_RATE } = await import("../core/subtitle-clock.mjs");
-    // A preview's duration can be shorter than the original word timeline.
-    const samples = Math.max(1, Math.round(result.words.at(-1).end * SAMPLE_RATE));
-    result.srt = subtitles(roundedSubtitleCues(phrases(result.words), samples));
+    const { subtitles } = await import("../shared/formats.js");
+    const { captionCues } = await import("../core/subtitle-clock.mjs");
+    result.srt = subtitles(captionCues(result.words));
   }
   return result;
 }

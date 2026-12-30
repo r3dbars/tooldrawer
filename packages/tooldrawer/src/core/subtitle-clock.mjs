@@ -1,4 +1,4 @@
-import { subtitleMilliseconds } from "../shared/formats.js";
+import { phrases, subtitleMilliseconds } from "../shared/formats.js";
 import { captionLines } from "../shared/subtitle-cues.js";
 
 export const SAMPLE_RATE = 16000;
@@ -9,9 +9,16 @@ export function transcriptTime(samples) {
   return samples === 0 ? 0 : Math.max(1, Math.round(samples / (SAMPLE_RATE / 1000))) / 1000;
 }
 
+// Edited previews can be shorter than the word timeline. Never count a
+// partial sample as usable time for the last word when re-importing.
+export function captionCues(words) {
+  const samples = Math.max(1, Math.floor(words.at(-1).end * SAMPLE_RATE));
+  return roundedSubtitleCues(phrases(words), samples);
+}
+
 // A positive word interval can round to a single instant on the SRT and WebVTT clock.
 export function roundedSubtitleCues(captions, samples) {
-  const collapsed = ({ start, end }) => start < end && subtitleMilliseconds(start) === subtitleMilliseconds(end);
+  const collapsed = ({ start, end }) => subtitleMilliseconds(start) === subtitleMilliseconds(end);
   const durationMs = subtitleMilliseconds(transcriptTime(samples));
   if (!captions.length || !durationMs) return captions;
   const cues = durationMs === 1 || captions.some(collapsed) ? fitSubtitleCues(captions, durationMs) : captions;

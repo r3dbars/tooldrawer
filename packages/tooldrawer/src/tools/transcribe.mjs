@@ -590,7 +590,7 @@ export async function transcribe({
 
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
-  const cues = words ? roundedSubtitleCues(captions, samples) : captions;
+  const cues = roundedSubtitleCues(captions, samples);
   const result = {
     durationSec: transcriptTime(samples),
     text: texts.join(" "),
