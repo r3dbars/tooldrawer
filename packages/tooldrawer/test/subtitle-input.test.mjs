@@ -1,9 +1,57 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { subtitleWords } from "../src/core/subtitle-input.mjs";
+import { readWordTimes } from "../src/shared/caption-paint.js";
+import { phrases, subtitles } from "../src/shared/formats.js";
+import { timedSubtitleCues } from "../src/shared/subtitle-cues.js";
 import { parseTranscript } from "../src/shared/identify-speakers/format.js";
-import { subtitles } from "../src/shared/formats.js";
 import { formatSpeakersVtt, formatSpeakersSrt } from "../src/shared/identify-speakers/export.js";
+
+test("overlapping speech words round trip at the next cue's start without filling pauses", () => {
+  const words = readWordTimes([
+    { text: "Ready?", start: 0.25, end: 1.04 },
+    { text: "Set.", start: 1, end: 1.52 },
+    { text: "Go!", start: 1.5, end: 2 },
+    { text: "Again?", start: 3, end: 3.5 },
+  ], 4).map(Object.freeze);
+  const expected = [{ ...words[0], end: 1 }, { ...words[1], end: 1.5 }, words[2], words[3]];
+  for (const group of [phrases, timedSubtitleCues]) {
+    for (const vtt of [false, true]) {
+      const file = subtitles(group(words), vtt);
+      assert.deepEqual(subtitleWords(file), expected);
+      assert.deepEqual(parseTranscript(file), expected);
+    }
+  }
+});
+
+test("overlapping words share a cue if either side would round to zero duration", () => {
+  for (const [text, firstEnd, start, end, expectedEnd] of [
+    ["Wait.", 1.5, 0.5004, 1.25, 1.5],
+    ["Wait.", 1.5, 1.4998, 1.4999, 1.5],
+    ["Wait.", 0.5003, 0.5002, 0.5004, 0.501],
+    ["Wait", 0.5003, 0.5002, 0.5004, 0.501],
+  ]) {
+    const words = readWordTimes([{ text, start: 0.5, end: firstEnd }, { text: "Now!", start, end }], 2);
+    for (const group of [phrases, timedSubtitleCues]) {
+      for (const vtt of [false, true]) {
+        const file = subtitles(group(words), vtt);
+        assert.deepEqual(subtitleWords(file).map(w => w.text), [text, "Now!"]);
+        assert.deepEqual(parseTranscript(file), [{ text: text + " Now!", start: 0.5, end: expectedEnd }]);
+      }
+    }
+  }
+});
+
+test("an earlier word ending late cannot hide the pause after the last word of a phrase", () => {
+  const words = readWordTimes([
+    { text: "Take", start: 0.1, end: 0.8 },
+    { text: "a", start: 0.68, end: 0.78 },
+    { text: "breath.", start: 1.44, end: 1.9 },
+  ], 2);
+  for (const group of [phrases, timedSubtitleCues]) {
+    assert.deepEqual(group(words), [{ text: "Take a", start: 0.1, end: 0.78 }, words[2]]);
+  }
+});
 
 test("caption and speaker readers preserve Unicode and decode WebVTT escapes once, after tags", () => {
   const text = "Café & tea < 5 > 1. <i> &lt; 海";
@@ -103,4 +151,15 @@ test("BOM, CRLF, missing trailing newline, and comma or dot milliseconds still p
   assert.equal(short[0].end, 2.25);
   const blank = "1\n00:00:00,000 --> 00:00:01,000\nOne.\n\n2\n00:00:01,000 --> 00:00:02,000\n\n\n3\n00:00:02,000 --> 00:00:03,000\nThree.";
   assert.deepEqual(subtitleWords(blank).map(word => word.text), ["One.", "Three."]);
+});
+
+test("a one-tick caption can be exported and reopened on a seven-sample clip", async () => {
+  const { roundedSubtitleCues, SAMPLE_RATE } = await import("../src/core/subtitle-clock.mjs");
+  for (const separator of [",", "."]) {
+    const file = "1\n00:00:00,000 --> 00:00:00,001\nGo! Stop.\n".replaceAll(",", separator);
+    const words = readWordTimes(subtitleWords(file), 7 / SAMPLE_RATE, true);
+    const exported = subtitles(roundedSubtitleCues(phrases(words), 7));
+    assert.deepEqual(readWordTimes(subtitleWords(exported), 7 / SAMPLE_RATE, true), words);
+    assert.throws(() => readWordTimes(subtitleWords(file), 7 / SAMPLE_RATE));
+  }
 });

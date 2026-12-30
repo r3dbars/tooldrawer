@@ -186,6 +186,7 @@ export async function addCaptions({
     inputs.push(path);
     const data = await readSidecar(path, true);
     captions.timings = data?.words ?? data;
+    if (/\.(srt|vtt)$/i.test(path)) captions.fromVtt = true;
     if (!Array.isArray(captions.timings)) throw timingError("Choose a JSON array of timed words or a full caption result.");
     try {
       readWordTimes(captions.timings, Infinity);
@@ -208,7 +209,10 @@ export async function addCaptions({
   const result = await runVideo(options, parts, captions, inputs);
   if (result.words) {
     const { phrases, subtitles } = await import("../shared/formats.js");
-    result.srt = subtitles(phrases(result.words));
+    const { roundedSubtitleCues, SAMPLE_RATE } = await import("../core/subtitle-clock.mjs");
+    // A preview's duration can be shorter than the original word timeline.
+    const samples = Math.max(1, Math.round(result.words.at(-1).end * SAMPLE_RATE));
+    result.srt = subtitles(roundedSubtitleCues(phrases(result.words), samples));
   }
   return result;
 }
@@ -310,7 +314,7 @@ async function runVideo({
         if (captions.scenes?.at(-1)?.end > duration + 0.1) throw layoutError("The layout extends past this video.");
         if (captions.timings) {
           try {
-            readWordTimes(captions.timings, duration);
+            readWordTimes(captions.timings, duration, captions.fromVtt);
           } catch {
             throw timingError();
           }
