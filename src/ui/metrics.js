@@ -1644,6 +1644,9 @@ export function outcome(event, id = tool) {
     }
     metric(event, action, { tool: id, run, workflow, ...data });
   };
+  if (event === "action_taken") report.error = err => {
+    if (current() && runs.get(id) === run) reportError("output", err, { tool: id, run });
+  };
   if (event === "export") report.error = (err, data) => {
     if (current()) reportError("export", err, { ...data, tool: id, run });
   };

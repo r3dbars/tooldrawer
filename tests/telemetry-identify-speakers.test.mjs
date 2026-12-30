@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { deferredClipboard } from "./deferred-clipboard.mjs";
 import {
   audioClip,
   createStorage,
@@ -166,7 +167,7 @@ async function runThroughCollector(events) {
 
 test("source scan: identify-speakers.js uses valid control IDs, valid copy target, and never passes content to telemetry", () => {
   assert.doesNotMatch(source, /copyResult\([^)]*"speakers"/, 'copyResult must use schema-valid "result" target');
-  assert.match(source, /copyResult\(text,\s*"result"\)/);
+  assert.match(source, /copyResult\(text,\s*"result",\s*undefined,\s*isCurrent\)/);
 
   for (const [, id] of source.matchAll(/\bcontrol\(\s*"([^"]+)"/g)) {
     assert.ok(CONTROL_SET.has(id), `invalid control id: ${id}`);
@@ -176,6 +177,23 @@ test("source scan: identify-speakers.js uses valid control IDs, valid copy targe
     const args = m[1];
     assert.doesNotMatch(args, /mediaFile\.name|picked\.name|transcriptFile\.name|nameInput\.value|formatSpeakers/, args);
   }
+});
+
+test("a cancelled Copy cannot report an output error on the next tool", async t => {
+  const h = await openHarness(t);
+  const { flushEvents } = bootWebsiteMetrics(t, { mode: "detailed" });
+  await h.load();
+  const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+  const pending = h.findBtn("Copy").onclick();
+  h.drawer.onDeactivate();
+  opened("voice", "switch");
+  writes[0].reject(new DOMException("Blocked", "NotAllowedError"));
+  await pending;
+  const events = flushEvents();
+  assert.ok(events.some(e => e.event === "tool_opened" && e.tool === "voice"));
+  assert.deepEqual(fallbacks, []);
+  assert.ok(!events.some(e => e.event === "error" && e.action === "output"));
+  assert.ok(!events.some(e => e.action === "copy_failed"));
 });
 
 test("detailed telemetry: Copy (succeeded and failed) emits schema-valid target='result' and zero content", async (t) => {
@@ -208,6 +226,7 @@ test("detailed telemetry: Copy (succeeded and failed) emits schema-valid target=
   assert.ok(h.container.querySelectorAll("button").find((b) => b.textContent === "Copy failed"));
 
   const sent = flushEvents();
+  assert.ok(sent.some(e => e.event === "error" && e.action === "output" && e.tool === "identify-speakers"));
   const actions = sent.filter((e) => e.event === "action_taken" && (e.action === "copied" || e.action === "copy_failed"));
   assert.deepEqual(actions.map((e) => [e.action, e.target]), [
     ["copied", "result"],

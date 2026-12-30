@@ -1,5 +1,5 @@
 import { buildVoiceWebUrl } from "../voice-url.js";
-import { button } from "./controls.js";
+import { button, copyFocus, copyResult } from "./controls.js";
 import { reportError } from "../ui/metrics.js";
 
 // SpeechSynthesisErrorEvent.error is a fixed browser enum. Map it to a bounded
@@ -29,7 +29,7 @@ let voicesFailed = false;
 
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
-export function deviceSpeech(panel, { article = false, track, draft, splitSentences, copyText, browserLink, narrator, chatDraft, voiceLinkOpener }) {
+export function deviceSpeech(panel, { article = false, track, draft, splitSentences, browserLink, narrator, chatDraft, voiceLinkOpener }) {
   const note = panel.querySelector(".instructions");
   const browser = panel.querySelector(".browser");
   let revision = 0;
@@ -54,8 +54,16 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
     note.textContent = "To save audio, copy your text and open Text to Speech in your browser.";
     function offerCopy() {
       const copy = button("Copy text", async () => {
-        const copied = await copyText(draft());
-        if (token === revision) copy.textContent = copied ? "Copied" : "Select the text above to copy";
+        const text = draft();
+        const current = () => token === revision && text === draft();
+        if (!current() || copy.disabled) return;
+        copy.disabled = true;
+        try {
+          await copyResult(text, "script", copyFocus(copy), current);
+          if (current()) copy.textContent = "Copied";
+        } catch {
+          if (current()) copy.textContent = "Select the text above to copy";
+        } finally { copy.disabled = false; }
       });
       browser.before(copy);
       copy.classList.add("copy-draft");
@@ -88,6 +96,8 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
     browser.replaceChildren(open);
   }
   const player = localPreview(panel, draft, handoff, undefined, splitSentences, track);
+  const dispose = player.dispose;
+  player.dispose = () => { revision++; dispose(); };
   return player;
 }
 

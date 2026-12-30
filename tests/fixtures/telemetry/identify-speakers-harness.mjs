@@ -289,6 +289,7 @@ export function createWorkerLoadDiarizer({
 export async function openHarness(
   t,
   {
+    toolId = "identify-speakers",
     standalone = true,
     connected = false,
     onSendToHost = async () => true,
@@ -298,6 +299,9 @@ export async function openHarness(
   } = {},
 ) {
   if (useMockTimers) t.mock.timers.enable({ apis: ["setTimeout"] });
+  // Dispose while the fake page can still cancel video frames.
+  let drawer;
+  t.after(() => drawer?.dispose());
   const set = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -306,7 +310,7 @@ export async function openHarness(
 
   const body = new DomElement("body");
   const container = new DomElement("main");
-  container.dataset.panel = "identify-speakers";
+  container.dataset.panel = toolId;
   const saveNotice = new DomElement("div");
   saveNotice.setAttribute("id", "saveNotice");
   body.append(container, saveNotice);
@@ -394,8 +398,8 @@ export async function openHarness(
     buildChatContextPayload: undefined,
   });
 
-  const drawer = mountDrawer(
-    DRAWERS.find((tool) => tool.id === "identify-speakers"),
+  drawer = mountDrawer(
+    DRAWERS.find((tool) => tool.id === toolId),
     {
       container,
       isStandalone: () => standalone,
@@ -405,7 +409,6 @@ export async function openHarness(
       browserLink: () => new DomElement("a"),
     },
   );
-  t.after(() => drawer.dispose());
 
   const findBtn = (label, root = container) =>
     root.querySelectorAll("button").find((b) => b.textContent === label || b.attributes["aria-label"] === label);
