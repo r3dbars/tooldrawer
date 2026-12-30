@@ -775,3 +775,26 @@ test("detailed feedback becomes unavailable at ticket expiry", async t => {
   assert.equal(p.m.canGiveFeedback("voice"), false);
   assert.equal(p.m.reporting(), true);
 });
+
+test("replayed expired audit tickets never downgrade detailed reports to unsigned requests", async t => {
+  const p = await page(t, { embedded: true });
+  const audit = { audit: true, run: "abc1234567" };
+  const expired = await issueTicket(KEY, Date.now() - 1800001, "claude", audit);
+  p.m.acceptPanelTicket(expired);
+  p.m.acceptPanelTicket(expired);
+  const settings = element("section");
+  p.m.offerPanelMetrics(settings);
+  const box = settings.children[0].children[0];
+  box.checked = true;
+  box.onchange();
+  p.m.begin("voice", "script")("ready");
+  p.flush();
+  assert.equal(p.posts.length, 0);
+
+  const fresh = await issueTicket(KEY, Date.now(), "claude", audit);
+  p.m.acceptPanelTicket(fresh);
+  p.m.begin("voice", "script")("ready");
+  p.flush();
+  assert.ok(p.posts.some(post => post.events.some(e => e.event === "run_started")));
+  assert.ok(p.posts.every(post => post.body.ticket === fresh));
+});
