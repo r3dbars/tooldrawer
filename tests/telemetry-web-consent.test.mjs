@@ -64,6 +64,83 @@ for (const [choice, mode] of [["basic", "throw"], ["usage", "throw"], ["basic", 
   });
 }
 
+for (const [failure, method, field, error] of [
+  ["writing the off flag is denied", "setItem", off, "SecurityError"],
+  ["the store stays full", "setItem", off, "QuotaExceededError"],
+  ["the off flag is silently ignored", "setItem", off],
+  ["the detailed opt-in survives removal", "removeItem", key],
+  ["reading back the off flag throws", "getItem", off, "SecurityError"],
+]) {
+  test("basic opt-out keeps this page silent when " + failure, async t => {
+    const local = store();
+    otherTab(local)("usage", true);
+    const { m, events, controls, session, flush } = await page(t, { local, choices: true });
+    const finish = m.begin("voice", "script");
+    assert.ok(events.some(e => e.event === "run_started" && !e.basic));
+    assert.ok(session.getItem(key) && session.getItem("td-run-v1"));
+    assert.ok(local.getItem(key + "-epoch") && local.getItem("td-report-day"));
+    events.length = 0;
+    m.metric("playback", "started");
+    assert.equal(m.diagnosticLog().at(-1).sent, true);
+
+    // Block just one operation. All other storage changes should still work.
+    const original = local[method];
+    local[method] = (k, v) => {
+      if (k !== field) return original(k, v);
+      if (error) throw new DOMException("Blocked", error);
+    };
+    const basic = controls["basic-choice"];
+    basic.checked = false;
+    basic.dispatchEvent(new Event("change"));
+    local[method] = original;
+    assert.equal(local.getItem(key), method === "removeItem" ? "on" : null);
+    assert.equal(local.getItem(off), method === "setItem" ? null : "off");
+    assert.equal(local.getItem(key + "-epoch"), null);
+    assert.equal(local.getItem("td-report-day"), null);
+    assert.equal(session.getItem(key), null);
+    assert.equal(session.getItem("td-run-v1"), null);
+
+    // A later, readable opt-in elsewhere must not undo the warning on this page.
+    otherTab(local)("usage", true);
+    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    for (const box of [basic, controls["usage-choice"]]) {
+      assert.equal(box.checked, false);
+      assert.equal(box.disabled, true);
+    }
+    assert.match(controls["usage-state"].textContent, /off on this page.*other tabs and future visits/i);
+    finish("ready");
+    m.begin("voice", "script")("ready");
+    flush();
+    assert.equal(m.diagnosticSummary().reporting, "off");
+    assert.deepEqual(events, []);
+  });
+}
+
+test("basic opt-out retries once when removing detailed settings frees space", async t => {
+  const local = store(), change = otherTab(local);
+  change("usage", true);
+  const { setItem } = local;
+  let attempts = 0;
+  local.setItem = (k, v) => {
+    if (k === off) {
+      attempts++;
+      if (local.getItem(key)) throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem(k, v);
+  };
+  change("basic", false);
+  assert.equal(attempts, 2);
+  assert.equal(local.getItem(key), null);
+  assert.equal(local.getItem(off), "off");
+  const next = await page(t, { local });
+  next.m.begin("voice", "script")("ready");
+  next.flush();
+  assert.equal(next.m.diagnosticSummary().reporting, "off");
+  assert.deepEqual(next.events, []);
+});
+
 test("visit age is absolute across reloads and timestamps must be integers", async t => {
   const now = Date.now();
   t.mock.method(Date, "now", () => now);

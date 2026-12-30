@@ -729,13 +729,23 @@ export const renderSupportPage = makeOriginPageRenderer({
           try {
             // A partial opt-out may have left an older detailed preference behind.
             if (!checked || choice === basic) {
-              if (choice === basic && !checked) localStorage.setItem(off, "off");
-              localStorage.removeItem(key);
-              localStorage.removeItem(key+"-epoch");
-              localStorage.removeItem("td-report-day");
-              if (choice === basic) localStorage.removeItem("td-debug");
-              sessionStorage.removeItem(key);
-              if (localStorage.getItem(key) !== null || (choice === basic && !checked && localStorage.getItem(off) !== "off")) return unavailable();
+              const optingOut = choice === basic && !checked;
+              // Set the off flag first for other tabs. A full store may still allow deletions.
+              let retryOff = false;
+              try {
+                if (optingOut) localStorage.setItem(off, "off");
+              } catch (error) {
+                if (error.name !== "QuotaExceededError") throw error;
+                retryOff = true;
+              } finally {
+                localStorage.removeItem(key);
+                localStorage.removeItem(key+"-epoch");
+                localStorage.removeItem("td-report-day");
+                if (choice === basic) localStorage.removeItem("td-debug");
+                sessionStorage.removeItem(key);
+              }
+              if (retryOff) localStorage.setItem(off, "off");
+              if (localStorage.getItem(key) !== null || (optingOut && localStorage.getItem(off) !== "off")) return unavailable();
             } else {
               const epoch = crypto.randomUUID();
               localStorage.setItem(key+"-epoch", epoch);
