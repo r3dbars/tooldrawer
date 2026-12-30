@@ -107,15 +107,19 @@ async function storedVideo(bucket, remove, speechOnly = false) {
     any: !speechOnly || !!required?.some(f => keys(f).some(key => saved.has(key))) };
 }
 
+function videoStorage(model) {
+  if (model === models["add-captions"] || model === models["edit-video"]) return videoBucket;
+  if (model === models["reframe-video"]) return reframeBucket;
+  if (model === models["find-moments"]) return momentsBucket;
+  if (model === models["identify-speakers"]) return speakersBucket;
+  if (model === models["remove-music"]) return musicBucket;
+}
+
 // Match complete repository prefixes, including their trailing slash. Several
 // tools share each bucket, and a model can have multiple cached revisions.
 async function stored(model, remove = false) {
-  if (model === models["add-captions"]) return storedVideo(videoBucket, remove, true);
-  if (model === models["edit-video"]) return storedVideo(videoBucket, remove);
-  if (model === models["reframe-video"]) return storedVideo(reframeBucket, remove);
-  if (model === models["find-moments"]) return storedVideo(momentsBucket, remove);
-  if (model === models["identify-speakers"]) return storedVideo(speakersBucket, remove);
-  if (model === models["remove-music"]) return storedVideo(musicBucket, remove);
+  const video = videoStorage(model);
+  if (video) return storedVideo(video, remove, model === models["add-captions"]);
   const buckets = [model.compact ? compactBucket : modelBucket];
   if (model === models.kokoro) buckets.push(voiceBucket);
   let prefixes = [model.repo, model.voices, model.also].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
@@ -306,11 +310,23 @@ export function showModelNote(id, bar, instance) {
       if (tool.releaseModel) await tool.releaseModel();
       else tool.clearCache?.();
       if (id === "clean-audio") noiseReady = false;
-      await stored(model, (cache, ...args) => {
+      const clear = async () => {
         if (!currentCopy()) throw Error("Storage changed");
-        return cache.delete(...args);
-      });
-      modelRemoved(key);
+        try {
+          await stored(model, (cache, ...args) => {
+            if (!currentCopy()) throw Error("Storage changed");
+            return cache.delete(...args);
+          });
+        } finally { modelRemoved(key); }
+      };
+      // Share the storage view's lock so Delete cannot race a repair.
+      if (navigator.locks?.request) {
+        const bucket = videoStorage(model) ?? (model.compact ? compactBucket : modelBucket);
+        await navigator.locks.request("td-model-removal:" + bucket, { ifAvailable: true }, lock => {
+          if (!lock) throw Error("Storage busy");
+          return clear();
+        });
+      } else await clear();
       if ((await stored(model)).any) throw Error("Model still stored");
       prepared = used = false;
       deferModel(selected);

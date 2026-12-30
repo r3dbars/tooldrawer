@@ -49,7 +49,10 @@ export async function repairFiles({ cache, storage, bucket, files, check, signal
       fraction => progress?.(Math.round(fraction * pin.bytes), pin.bytes), { allowDownload: true });
     // A loader may have restored a same-length copy during the download.
     // Metadata alone cannot detect that case. Leave its verified bytes alone.
-    if (previous && await intact(await cache.match(url), pin)) continue;
+    if (previous && await intact(await cache.match(url), pin)) {
+      markChanged?.();
+      continue;
+    }
     // An active job, cancellation or concurrent refill invalidates consent.
     await check(url);
     await cache.put(url, new Response(data, { headers: { "Content-Length": String(pin.bytes) } }));

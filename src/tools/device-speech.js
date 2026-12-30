@@ -55,7 +55,7 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
     function offerCopy() {
       const copy = button("Copy text", async () => {
         const text = draft();
-        const current = () => token === revision && text === draft();
+        const current = () => !panel.hidden && token === revision && text === draft();
         if (!current() || copy.disabled) return;
         copy.disabled = true;
         try {

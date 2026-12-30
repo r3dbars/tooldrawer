@@ -207,11 +207,17 @@ test("a same-size refill during a repair survives with its own response intact",
   const f = fixture(t);
   const restored = response(f.data[0]);
   f.saved.set(f.urls[0], response("wrong"));
+  let version = 0;
+  f.options.modelVersion = () => version;
+  f.options.onChange = () => version++;
+  const other = createModelStorage(f.options);
+  await other.listLocalModels();
   await f.listLocalModels();
   const result = await f.repairModel("transcribe", { progress: () => f.saved.set(f.urls[0], restored) });
   assert.equal(result.repaired, 0);
   assert.deepEqual(f.writes, []);
   assert.equal(f.saved.get(f.urls[0]), restored);
+  await assert.rejects(other.removeModel("transcribe"), failure("stale"));
 });
 
 test("a fresh listing is required and repair cannot target an arbitrary key or a missing model", async t => {
