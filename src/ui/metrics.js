@@ -1121,8 +1121,10 @@ function recoverRuns() {
 export function rememberRetry(id) {
   const input = armed.get(id), failure = failed.get(id), active = visit;
   return () => {
-    if (input?.consumed || (!panel && active !== visit)) return;
-    if (input) armed.set(id, input);
+    // A recording from an earlier web visit must not inherit a later file's clock or failure.
+    const canRestore = panel || active === visit;
+    if (canRestore && input?.consumed) return;
+    if (canRestore && input) armed.set(id, input);
     else armed.delete(id);
     if (failure && active === visit) failed.set(id, failure);
     else failed.delete(id);

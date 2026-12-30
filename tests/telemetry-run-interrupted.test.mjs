@@ -338,6 +338,7 @@ test("website: model loads only move a run's stage forward", async t => {
   assert.equal(stage(), "infer");
   p.m.modelTimer("silero_vad").mark("start");
   assert.equal(stage(), "infer", "a second load does not move it back");
+  p.pagehide();
 });
 
 test("website: an active run closes once after repeated back-forward cache restores", async t => {
