@@ -22,7 +22,7 @@ import {
   originUrlOf,
   resolveTransferAccounting,
 } from "../shared/delivery-policy.js";
-import { downloadFailure, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, isInsideDir, readVerifiedCacheFile, saveModel, sweepCacheDebris } from "./assets.mjs";
+import { downloadFailure, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, lookupCached, saveModel, sweepCacheDebris } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
 import { atomicWriteFile, sha256, stderrLog } from "./io.mjs";
@@ -76,19 +76,12 @@ export function expandOriginModels(pins) {
 
 const partHash = bytes => createHash("sha256").update(bytes).digest("base64");
 const partialPath = (dir, model) => join(dir, `.download-${model.sha256}.part`);
-const places = (folder, model) =>
-  [...new Set([originCacheDir(folder), getCacheDir(), ...getFallbackCacheDirs()])].map(dir => join(dir, model.sha256 + ".bin"));
+const searchDirs = folder => [...new Set([originCacheDir(folder), getCacheDir(), ...getFallbackCacheDirs()])];
+const places = (folder, model) => searchDirs(folder).map(dir => join(dir, model.sha256 + ".bin"));
 
-async function findSaved(folder, model, { repair = false } = {}) {
-  for (const path of places(folder, model)) {
-    const bytes = await readVerifiedCacheFile(path, {
-      expectedBytes: model.bytes,
-      expectedSha256: model.sha256,
-      repair: repair && isInsideDir(getCacheDir(), path),
-    });
-    if (bytes) return { path, bytes };
-  }
-  return null;
+async function findSaved(folder, model, options) {
+  const saved = await lookupCached(model, false, searchDirs(folder), options);
+  return saved && { path: saved.path, bytes: saved.bytes };
 }
 
 // QA inventory must leave damaged files in the original cache untouched.
@@ -141,7 +134,11 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
       throw fail(`Download failed with HTTP ${response.status} for ${model.name}.`, httpCode(response.status) ?? "fetch_failed", response.status);
     }
     const gzipHeader = hasGzipEncoding(response.headers);
-    if (!canResume || response.status !== 206) state.checked = 0;
+    // A host that ignores Range may drop out before reaching the saved offset.
+    // Skip the replayed bytes without overwriting any verified blocks.
+    let skip = 0;
+    if (canResume && response.status === 200) skip = state.checked;
+    else if (!canResume || response.status !== 206) state.checked = 0;
     else if (!response.headers.get("content-range")?.startsWith(`bytes ${state.checked}-`)) {
       await response.body.cancel().catch(() => {});
       throw fail(`The download of ${model.name} continued at the wrong place.`, "size_mismatch");
@@ -199,10 +196,18 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
 
     let used = state.checked;
     try {
-      for await (const piece of response.body) {
+      for await (let piece of response.body) {
         patient();
+        if (skip) {
+          const count = Math.min(skip, piece.length);
+          skip -= count;
+          if (count === piece.length) continue;
+          piece = piece.subarray(count);
+        }
         if (used + piece.length > model.bytes) {
-          state.checked = 0;
+          // Keep every verified block except the last, which needs a clean EOF.
+          const lastBlock = (Math.ceil(model.bytes / BLOCK) - 1) * BLOCK;
+          state.checked = Math.min(state.checked, Math.max(0, lastBlock));
           throw fail(`The download of ${model.name} is larger than expected.`, "size_mismatch");
         }
         state.bytes.set(piece, used);
@@ -322,7 +327,7 @@ export function fetchOriginModel(folder, _toolTitle, model, options = {}) {
     const dir = originCacheDir(folder);
     await sweepCacheDebris(dir);
     const done = (found, cached) => ({ ...found, sha256: model.sha256, cached, source: cached ? "cache" : "network" });
-    const saved = await findSaved(folder, model, { repair: true });
+    const saved = await findSaved(folder, model, { offline });
     if (saved) return done(saved, true);
     if (offline) {
       // Each tool keeps its models in a folder with its command's name.
@@ -333,7 +338,7 @@ export function fetchOriginModel(folder, _toolTitle, model, options = {}) {
     try {
       return await withModelLock(dir, model.sha256, signal, async () => {
         entered = true;
-        const meanwhile = await findSaved(folder, model, { repair: true });
+        const meanwhile = await findSaved(folder, model);
         if (meanwhile) return done(meanwhile, true);
         const { bytes, transfer, fallbacks } = await get(dir);
         const path = await saveModel(dir, model.sha256, bytes).catch(error => {

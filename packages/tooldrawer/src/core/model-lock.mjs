@@ -1,4 +1,4 @@
-import { unlinkSync } from "node:fs";
+import { closeSync, fstatSync, openSync, statSync, unlinkSync } from "node:fs";
 import { open, readFile, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -13,11 +13,26 @@ const GONE_MS = 2000, STALE_MS = 30_000;
 
 export const MODEL_LOCK = Object.freeze({ HEARTBEAT_MS, GONE_MS, STALE_MS });
 
-const held = new Set();
+const held = new Map();
+const sameFile = (a, b) => a && a.dev === b.dev && a.ino === b.ino;
 
 // Free this process's locks when it is about to end without unwinding.
 export function releaseModelLocks() {
-  for (const path of held) try { unlinkSync(path); } catch { /* already gone */ }
+  for (const [path, handle] of held) {
+    // Exit cannot wait for another process to finish a takeover.
+    const guard = path.slice(0, -5) + ".reap.lock";
+    let fd;
+    try {
+      if (!path.endsWith(".reap.lock")) fd = openSync(guard, "wx", 0o600);
+      if (sameFile(fstatSync(handle.fd), statSync(path))) unlinkSync(path);
+    } catch { /* busy or already gone */ }
+    finally {
+      if (fd !== undefined) {
+        try { if (sameFile(fstatSync(fd), statSync(guard))) unlinkSync(guard); } catch { /* gone */ }
+        closeSync(fd);
+      }
+    }
+  }
   held.clear();
 }
 
@@ -30,6 +45,10 @@ async function ownerIsGone(path) {
   } catch (e) {
     return e.code === "ESRCH";
   }
+}
+
+function sameHeartbeat(a, b) {
+  return sameFile(a, b) && a.mtimeMs === b.mtimeMs;
 }
 
 // One writer per public model per cache, including separate stdio servers.
@@ -47,6 +66,11 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
   await sweepCacheDebris(dir);
   const path = join(dir, ".download-" + digest + ".lock");
   let handle, waited = false;
+  function reportWait() {
+    if (!waited) onWait?.();
+    waited = true;
+  }
+  let observed, observedAt;
   while (!handle) {
     signal?.throwIfAborted();
     try {
@@ -56,21 +80,34 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
       // Recover abandoned locks. Even after a long system sleep two writers
       // can only publish verified bytes via atomic rename.
       try {
-        const age = Date.now() - (await stat(path)).mtimeMs;
+        const current = await stat(path);
+        const now = performance.now();
+        // A restart can put the wall clock behind the last heartbeat.
+        // Count elapsed time only while the same lock stays unchanged.
+        if (!sameHeartbeat(observed, current)) {
+          observed = current;
+          observedAt = now;
+        }
+        const age = Math.max(Date.now() - current.mtimeMs, now - observedAt);
         if (lockIsFree(age, await ownerIsGone(path))) {
-          await unlink(path);
+          // Serialize the check and unlink across processes. A crashed
+          // recovery has the same heartbeat and takeover rules.
+          await withModelLock(dir, digest + ".reap", signal, async () => {
+            const latest = await stat(path);
+            signal?.throwIfAborted();
+            if (sameHeartbeat(current, latest)) await unlink(path);
+          }, reportWait);
           continue;
         }
       } catch (e) {
         if (e.code === "ENOENT") continue;
         throw e;
       }
-      if (!waited) onWait?.();
-      waited = true;
+      reportWait();
       await delay(100, undefined, { signal });
     }
   }
-  held.add(path);
+  held.set(path, handle);
   // On a full disk the lock stays empty and only its age counts.
   await handle.writeFile(JSON.stringify({ pid: process.pid, host: hostname() })).catch(() => {});
   const heartbeat = setInterval(() => {
@@ -83,11 +120,15 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
     return await work();
   } finally {
     clearInterval(heartbeat);
-    held.delete(path);
+    if (held.get(path) === handle) held.delete(path);
     try {
-      const owner = await handle.stat();
-      const current = await stat(path);
-      if (current.ino === owner.ino && current.dev === owner.dev) await unlink(path);
+      const remove = async () => {
+        if (sameFile(await handle.stat(), await stat(path))) await unlink(path);
+      };
+      // A reaper must finish checking and removing the old owner before
+      // cleanup can free the same name for another writer.
+      if (digest.endsWith(".reap")) await remove();
+      else await withModelLock(dir, digest + ".reap", undefined, remove);
     } catch {
       // A lock left behind frees itself after STALE_MS. It must not hide how the job ended.
     } finally {

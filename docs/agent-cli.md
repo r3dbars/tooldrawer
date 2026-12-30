@@ -356,6 +356,7 @@ A command that works exits with `0`. With `--json`, a failed one prints `{ "ok":
 | `server_error` | `1` | A video tool could not open a port on `127.0.0.1`. Allow it and run the command again. |
 | `model_error` | `1` | A model file has the wrong size. Run the command again. |
 | `inference_failed` | `1` | The model could not produce usable output for the input. Try another voice or input, or run the command again. |
+| `output_changed` | `1` | The saved file changed before MCP could return it. Check the output folder and retry with a new filename. |
 | `error` | `1` | Anything else. Follow the hint. If there is none, run `tooldrawer doctor`. |
 
 A failed system call keeps its own code, such as `EACCES` (no permission) or `ENOSPC` (disk full), and exits `1`.

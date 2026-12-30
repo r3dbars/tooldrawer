@@ -2,14 +2,14 @@
 // thumbnail export helpers for Find Video Moments.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { getCacheDir } from "../core/assets.mjs";
 import { checkVideoCopy, unreadableVideo, VIDEO_HINT } from "../core/video-input.mjs";
 import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
-import { assertOutputPathAllowed, atomicWriteFile, temporaryOutputPath, writeOutputFile } from "../core/io.mjs";
+import { assertOutputPathAllowed, atomicWriteFile, hashFile, sha256, temporaryOutputPath, writeOutputFile } from "../core/io.mjs";
 import { AUDIO_RMS_RATE, CLIP_SIZE, audioRmsSampleWindows } from "../shared/find-moments/core.js";
 
 const execFileAsync = promisify(execFile);
@@ -595,10 +595,11 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     if (!/^frame=\s*[1-9]\d*\s*$/m.test(stdout)) {
       throw inputError("No video frames in this clip.", "Choose a range that contains a picture.");
     }
-    const info = await stat(tmp);
+    const info = await hashFile(tmp, signal);
     await assertOutputPathAllowed(target, { overwrite, inputPaths });
+    signal?.throwIfAborted();
     await stage(tmp, target);
-    return { path: target, bytes: info.size };
+    return { path: target, ...info };
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
     throw err;
@@ -640,5 +641,5 @@ export async function exportMomentThumbnail(inputPath, outPath, seek, { overwrit
     .jpeg({ quality: 84 })
     .toBuffer();
   await writeOutputFile(target, jpeg, { overwrite, inputPaths, signal, stage });
-  return { path: target, bytes: jpeg.length };
+  return { path: target, bytes: jpeg.length, sha256: sha256(jpeg) };
 }

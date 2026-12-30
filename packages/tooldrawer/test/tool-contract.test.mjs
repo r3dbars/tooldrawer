@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Hash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -139,6 +140,22 @@ describe("echo-bytes runs through the contract end to end", () => {
     await writeFile(dest, "already here\n");
     await assert.rejects(runDeclaredTool(echoBytes, { inputPath: source, outputPath: dest }), { code: "invalid_input" });
     assert.equal(await readFile(dest, "utf8"), "already here\n");
+  });
+
+  it("stops checking a saved receipt when cancelled mid-hash", async t => {
+    const inputPath = join(dir, "verify.txt"), data = Buffer.alloc(2 ** 20 + 1, 97);
+    await writeFile(inputPath, data);
+    const saved = await echoBytes.run({ inputPath });
+    const stop = new AbortController(), update = Hash.prototype.update;
+    const hash = t.mock.method(Hash.prototype, "update", function (...args) {
+      const result = update.apply(this, args);
+      stop.abort();
+      return result;
+    });
+    await assert.rejects(runDeclaredTool({ ...echoBytes, run: async () => saved },
+      { inputPath }, { signal: stop.signal }), { name: "AbortError" });
+    assert.equal(hash.mock.callCount(), 1);
+    assert.deepEqual(await readFile(saved.path), data);
   });
 
   it("verifyToolOutput rejects a result whose hash does not match the file", async () => {

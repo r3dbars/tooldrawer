@@ -190,7 +190,7 @@ export function publicToolResult(tool, result, { full = false } = {}) {
   return { ...cleaned, ...(path && { path, outputPath: path }) };
 }
 
-export async function verifyToolOutput(tool, result) {
+export async function verifyToolOutput(tool, result, { signal } = {}) {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     throw inputError("The tool did not return a result object.");
   }
@@ -218,7 +218,7 @@ export async function verifyToolOutput(tool, result) {
     throw inputError("The saved file size does not match the result.");
   }
   if (typeof result.sha256 === "string") {
-    const hashed = await hashFile(path);
+    const hashed = await hashFile(path, signal);
     if (hashed.sha256 !== result.sha256) {
       throw inputError("The saved file hash does not match the result.");
     }
@@ -233,7 +233,8 @@ export async function runDeclaredTool(tool, args, { signal, onProgress, full, so
   signal?.throwIfAborted();
   const result = await tool.run({ ...validated, signal, onProgress });
   signal?.throwIfAborted();
-  await verifyToolOutput(tool, result);
+  await verifyToolOutput(tool, result, { signal });
+  signal?.throwIfAborted();
   return publicToolResult(tool, result, { full: Boolean(full ?? askedFull) });
 }
 

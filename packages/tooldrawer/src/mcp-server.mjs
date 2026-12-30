@@ -8,16 +8,17 @@ import { z } from "zod";
 import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
 import { addAbortListener } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { outputChanged, pushLocalFileLink, throwUnavailableOutput, toolReply } from "./mcp-output.mjs";
 import { inputError } from "./core/errors.mjs";
+import { step } from "./core/stage.mjs";
 import { runBatchCall } from "./mcp-batch.mjs";
 import { resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
-import { receiptFor, withoutBytes } from "./core/receipt.mjs";
+import { withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_CUTS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
@@ -66,47 +67,6 @@ function mimeForTranscriptFormat(format) {
     default:
       return "text/plain";
   }
-}
-
-// A saved file is answered with a short receipt, so an agent never has to read a
-// transcript to keep one. Nothing saved, or full: true, returns the whole result.
-// `more` holds fields the short receipt leaves out but nobody should miss.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
-  const whole = withoutBytes(rawResult);
-  if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
-  const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
-  const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
-
-  const content = [{ type: "text", text: JSON.stringify(structured) }];
-
-  if (rawPath) {
-    const absPath = resolve(rawPath);
-    let size =
-      typeof knownSize === "number"
-        ? knownSize
-        : typeof whole.bytes === "number"
-          ? whole.bytes
-          : undefined;
-    if (size === undefined) {
-      try {
-        size = (await stat(absPath)).size;
-      } catch {
-        // File might not exist if tool only reported a virtual path; skip size.
-      }
-    }
-    const resourceLink = {
-      type: "resource_link",
-      uri: pathToFileURL(absPath).href,
-      name: basename(absPath),
-      mimeType,
-    };
-    if (typeof size === "number") {
-      resourceLink.size = size;
-    }
-    content.push(resourceLink);
-  }
-
-  return { structuredContent: structured, content };
 }
 
 const PROGRESS_MS = 1000;
@@ -465,7 +425,7 @@ export function createMcpServer({
             generatedGroups: 0,
             firstAudioMs: replayMs,
             wavMs: replayMs,
-          }, "audio/wav", { full, size: existingBytes.length });
+          }, "audio/wav", { full, signal, size: existingBytes.length });
         }
 
         const takeId = randomUUID();
@@ -485,8 +445,13 @@ export function createMcpServer({
         // crossed that write, keep its receipt so an identical retry can find
         // the intact file even when the caller never received the generated name.
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
-        const wavBytes = await readFile(savedPath);
-        const hash = raw?.sha256 ?? sha256Hex(wavBytes);
+        const { wavBytes, hash } = await step("output", async () => {
+          const wavBytes = await readFile(savedPath).catch(throwUnavailableOutput);
+          const hash = sha256Hex(wavBytes);
+          if ((raw?.sha256 && raw.sha256 !== hash) ||
+              (typeof raw?.bytes === "number" && raw.bytes !== wavBytes.length)) outputChanged();
+          return { wavBytes, hash };
+        });
         const durationSec =
           typeof raw?.durationSec === "number"
             ? raw.durationSec
@@ -513,7 +478,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, signal, size: wavBytes.length });
       }, signal);
     }),
   );
@@ -567,7 +532,7 @@ export function createMcpServer({
     measured("transcribe", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("transcribe", args, { signal, onProgress });
-        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full });
+        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full, signal });
       }, signal);
     }),
   );
@@ -623,7 +588,7 @@ export function createMcpServer({
     measured("cutout", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("cutout", args, { signal, onProgress });
-        return await toolReply("cutout", result, "image/png", { full });
+        return await toolReply("cutout", result, "image/png", { full, signal });
       }, signal);
     }),
   );
@@ -678,7 +643,7 @@ export function createMcpServer({
     measured("clean-audio", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("clean-audio", args, { signal, onProgress });
-        return await toolReply("clean-audio", result, "audio/wav", { full });
+        return await toolReply("clean-audio", result, "audio/wav", { full, signal });
       }, signal);
     }),
   );
@@ -742,7 +707,7 @@ export function createMcpServer({
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("edit-video", args, { signal, onProgress });
-        return await toolReply("edit-video", result, "video/mp4", { full });
+        return await toolReply("edit-video", result, "video/mp4", { full, signal });
       }, signal);
     }),
   );
@@ -782,7 +747,7 @@ export function createMcpServer({
     },
     measured("add-captions", async (args, { signal, onProgress }) => enqueueInference(async () => {
       const result = await jobs.run("add-captions", args, { signal, onProgress });
-      return toolReply("add-captions", result, "video/mp4", { full: args.full });
+      return toolReply("add-captions", result, "video/mp4", { full: args.full, signal });
     }, signal)),
   );
 
@@ -850,7 +815,7 @@ export function createMcpServer({
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
         const { resultNotice } = await import("./tools/reframe-video.mjs");
-        return await toolReply("reframe-video", result, "video/mp4", { full, more: resultNotice(result) });
+        return await toolReply("reframe-video", result, "video/mp4", { full, signal, more: resultNotice(result) });
       }, signal);
     }),
   );
@@ -863,6 +828,7 @@ export function createMcpServer({
     measured,
     enqueueInference,
     toolReply,
+    pushLocalFileLink,
     mimeForTranscriptFormat,
   });
   server.registerTool("find_moments", mediaTools.find_moments.config, mediaTools.find_moments.handler);

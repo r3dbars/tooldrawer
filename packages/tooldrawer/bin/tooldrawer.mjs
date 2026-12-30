@@ -8,7 +8,9 @@ if (compareVersions(process.versions.node, MIN_NODE) < 0) {
     `ToolDrawer needs Node.js ${MIN_NODE} or newer. This is Node.js ${process.versions.node}.`,
     "Install a current Node.js from https://nodejs.org, then try again.",
   );
-  if (process.argv.includes("--json")) console.log(JSON.stringify(serializeError(error)));
+  const end = process.argv.indexOf("--", 2);
+  const options = process.argv.slice(2, end < 0 ? undefined : end);
+  if (options.includes("--json")) console.log(JSON.stringify(serializeError(error)));
   else console.error(`Error: ${error.message}\nHint: ${error.hint}`);
   process.exitCode = EXIT_CODES.UNSUPPORTED;
 } else {
