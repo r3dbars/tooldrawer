@@ -51,6 +51,46 @@ on:
       - "scripts/edit-video-runtime.mjs"
       - "scripts/args.mjs"
       - "scripts/build-video-cli.mjs"
+      # Video bundles, package fixtures and the verifier’s score writers.
+      - "public/examples/podcast.webp"
+      - "public/examples/speech/v1/af_heart-draft.mp3"
+      - "public/fonts/Inter-OFL.txt"
+      - "public/fonts/inter.woff2"
+      - "scripts/bench/metrics.mjs"
+      - "scripts/bench/quality.mjs"
+      - "scripts/bench/references-legacy.mjs"
+      - "scripts/bench/scores.mjs"
+      - "scripts/bench/tasks/edit-video-refs.mjs"
+      - "scripts/bench/tasks/reframe-video-refs.mjs"
+      - "scripts/bench/tool-metrics.mjs"
+      - "scripts/loop/collect.mjs"
+      - "scripts/loop/contracts.mjs"
+      - "scripts/loop/gate-scores.mjs"
+      - "scripts/loop/history.mjs"
+      - "scripts/loop/package-coverage.mjs"
+      - "scripts/qa/flows.mjs"
+      - "scripts/reframe-native-entry.mjs"
+      - "scripts/voice/gate.mjs"
+      - "scripts/voice/titles.mjs"
+      - "src/telemetry/model-labels.js"
+      - "src/telemetry/scrub.js"
+      - "src/telemetry/vocab.js"
+      - "src/tools/asset-base.js"
+      - "src/tools/cached-model.js"
+      - "src/tools/code-report.js"
+      - "src/tools/device.js"
+      - "src/tools/kept-parts.js"
+      - "src/tools/media-model-labels.js"
+      - "src/tools/model-cache-parts.js"
+      - "src/tools/model-storage.js"
+      - "src/tools/mono.js"
+      - "src/tools/offline-code.js"
+      - "src/tools/origin-assets.js"
+      - "src/tools/our-copies.json"
+      - "src/tools/phonon-voice-ids.js"
+      - "src/tools/video-libraries.js"
+      - "src/tools/video-worker.js"
+      - "tests/discovery-sets.mjs"
       - "public/licenses/**"
       - "package-lock.json"
       - "package.json"
@@ -119,6 +159,46 @@ on:
       - "scripts/edit-video-runtime.mjs"
       - "scripts/args.mjs"
       - "scripts/build-video-cli.mjs"
+      # Video bundles, package fixtures and the verifier’s score writers.
+      - "public/examples/podcast.webp"
+      - "public/examples/speech/v1/af_heart-draft.mp3"
+      - "public/fonts/Inter-OFL.txt"
+      - "public/fonts/inter.woff2"
+      - "scripts/bench/metrics.mjs"
+      - "scripts/bench/quality.mjs"
+      - "scripts/bench/references-legacy.mjs"
+      - "scripts/bench/scores.mjs"
+      - "scripts/bench/tasks/edit-video-refs.mjs"
+      - "scripts/bench/tasks/reframe-video-refs.mjs"
+      - "scripts/bench/tool-metrics.mjs"
+      - "scripts/loop/collect.mjs"
+      - "scripts/loop/contracts.mjs"
+      - "scripts/loop/gate-scores.mjs"
+      - "scripts/loop/history.mjs"
+      - "scripts/loop/package-coverage.mjs"
+      - "scripts/qa/flows.mjs"
+      - "scripts/reframe-native-entry.mjs"
+      - "scripts/voice/gate.mjs"
+      - "scripts/voice/titles.mjs"
+      - "src/telemetry/model-labels.js"
+      - "src/telemetry/scrub.js"
+      - "src/telemetry/vocab.js"
+      - "src/tools/asset-base.js"
+      - "src/tools/cached-model.js"
+      - "src/tools/code-report.js"
+      - "src/tools/device.js"
+      - "src/tools/kept-parts.js"
+      - "src/tools/media-model-labels.js"
+      - "src/tools/model-cache-parts.js"
+      - "src/tools/model-storage.js"
+      - "src/tools/mono.js"
+      - "src/tools/offline-code.js"
+      - "src/tools/origin-assets.js"
+      - "src/tools/our-copies.json"
+      - "src/tools/phonon-voice-ids.js"
+      - "src/tools/video-libraries.js"
+      - "src/tools/video-worker.js"
+      - "tests/discovery-sets.mjs"
       - "public/licenses/**"
       - "package-lock.json"
       - "package.json"
@@ -195,7 +275,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
         node: ["22", "24"]
         include:
           # The oldest Node the package claims to support.
@@ -220,10 +300,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
           cache: npm
           cache-dependency-path: |
             package-lock.json
             packages/tooldrawer/package-lock.json
+
+      - name: Verify native Windows ARM64 Node
+        if: matrix.os == 'windows-11-arm'
+        run: node -e 'require("node:assert/strict").equal(process.arch, "arm64")'
 
       - name: Verifier unit tests
         run: node --test tests/local-package.test.mjs
@@ -286,7 +371,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/edit-video-runtime
-          key: edit-video-runtime-v2-${{ runner.os }}-${{ hashFiles('scripts/edit-video-runtime.mjs', 'package-lock.json') }}
+          key: edit-video-runtime-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/edit-video-runtime.mjs', 'package-lock.json') }}
 
       - name: Verify the packed package
         run: |
@@ -300,6 +385,7 @@ jobs:
           if [[ "${{ inputs.skip-models }}" == "true" ]]; then args+=(--skip-models); fi
           if [[ "$RUNNER_OS" == "Linux" ]]; then args+=(--allow-unsupported-video); fi
           node scripts/verify-local-package.mjs "${args[@]}"
+          test -s "$REPORT"
 
       - name: Save edit-video runtime bundle
         if: github.event_name == 'push' && matrix.node == '24' && matrix.os != 'ubuntu-24.04-arm' && steps.edit_video_cache.outputs.cache-hit != 'true'
@@ -314,7 +400,7 @@ jobs:
         with:
           name: local-package-${{ matrix.os }}-node${{ matrix.node }}
           path: ${{ env.REPORT }}
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
   container:
@@ -364,6 +450,7 @@ jobs:
           runuser -u node -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$fresh" \
             ONNXRUNTIME_NODE_INSTALL=skip SUMMARY=/tmp/out/summary.md \
             bash scripts/container-npx-check.sh "/tmp/pack/tooldrawer-$version.tgz" "$version"
+          test -s /tmp/out/summary.md
 
       - name: Save edit-video runtime bundle
         if: github.event_name == 'push' && steps.edit_video_cache.outputs.cache-hit != 'true'
@@ -382,5 +469,5 @@ jobs:
         with:
           name: local-package-container
           path: /tmp/out/summary.md
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30

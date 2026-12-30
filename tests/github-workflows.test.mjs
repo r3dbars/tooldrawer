@@ -206,7 +206,7 @@ test("local package workflow preserves full OS matrix, container check, cache sa
   assert.match(yml, /^ {2}pull_request:/m);
   assert.match(yml, /^ {2}push:\n {4}branches: \[dev, main\]/m);
   assert.match(yml, /^concurrency:\n {2}group: local-package-\$\{\{ github\.event_name \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true$/m);
-  assert.match(yml, /^ {8}os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-latest, windows-latest\]$/m);
+  assert.match(yml, /^ {8}os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-latest, windows-latest, windows-11-arm\]$/m);
   assert.match(yml, /^ {8}node: \["22", "24"\]$/m);
   assert.match(yml, /node: \$\{\{ needs\.engines\.outputs\.floor \}\}/);
 
@@ -246,13 +246,28 @@ test("MCP registry publish sets its Node version", async () => {
   assert.match(await read("workflows/publish-mcp.yml"), /node-version: "\d+"/);
 });
 
-test("local package checks run when any source copied into the package changes", async () => {
+test("successful package jobs require both the verifier report and container summary", async () => {
+  const yml = await read("workflows/local-package.yml");
+  for (const section of ["Upload report", "Upload summary"]) {
+    const upload = yml.split("      - name: " + section + "\n")[1].split("\n\n")[0];
+    assert.match(upload, /^          if-no-files-found: error$/m);
+  }
+});
+
+test("local package checks cover bundled inputs, verifier dependencies and shared sources", async () => {
   const yml = await read("workflows/local-package.yml");
   const blocks = [...yml.matchAll(/^ {4}paths:\n((?: {6}(?:- .+|#.*)\n)+)/gm)].map(m => m[1]);
   assert.equal(blocks.length, 2, "pull_request and push both filter by path");
   for (const block of blocks) {
     const paths = [...block.matchAll(/- "(.+)"/g)].map(m => m[1]);
-    for (const [source] of SHARED_FILES) {
+    for (const source of [
+      ...SHARED_FILES.map(([file]) => file),
+      "scripts/reframe-native-entry.mjs", "public/fonts/inter.woff2", "public/fonts/Inter-OFL.txt",
+      "public/examples/speech/v1/af_heart-draft.mp3", "public/examples/podcast.webp",
+      "src/tools/video-libraries.js", "src/tools/video-worker.js", "src/tools/mono.js",
+      "scripts/loop/collect.mjs", "scripts/loop/package-coverage.mjs", "scripts/bench/scores.mjs",
+      "scripts/qa/flows.mjs", "scripts/voice/gate.mjs", "tests/discovery-sets.mjs",
+    ]) {
       const covered = paths.some(p => p === source || (p.endsWith("/**") && source.startsWith(p.slice(0, -2))));
       assert.ok(covered, `${source} missing from local-package.yml paths`);
     }
@@ -290,7 +305,7 @@ test("MCP publication requires the private live main, npm and a matching registr
 });
 
 test("checks run on GitHub-hosted machines with a read-only token and no secrets", async () => {
-  const hosted = ["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"];
+  const hosted = ["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest", "windows-11-arm"];
   for (const [name, count] of [["check.yml", 2], ["local-package.yml", 3]]) {
     const yml = await read(`workflows/${name}`);
     const jobs = yml.split(/^jobs:$/m)[1].split(/^ {2}(?=[\w-]+:$)/m).slice(1);

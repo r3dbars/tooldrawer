@@ -32,7 +32,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const WORKFLOWS = [".github/workflows/check.yml", ".github/workflows/local-package.yml"];
 // What each workflow does, as last compared with this file. Comments and action versions may change freely.
 // Check's FFmpeg step needs Ubuntu's own FFmpeg, so a local run does not stand in for it.
-const REVIEWED = { ".github/workflows/check.yml": "14c30c150fff1e0e", ".github/workflows/local-package.yml": "c29b207c1107eac4" };
+const REVIEWED = { ".github/workflows/check.yml": "14c30c150fff1e0e", ".github/workflows/local-package.yml": "61f4b11433436e3f" };
 const STOP_GRACE_MS = 5000; // A heavy-job slot kills this command 10 seconds after a stop, so its job must be gone before.
 const MIN_FREE_GIB = 6; // verify-local-package leaves about 2.5 GiB of models behind when it fails.
 
@@ -40,7 +40,7 @@ const MIN_FREE_GIB = 6; // verify-local-package leaves about 2.5 GiB of models b
 // whole minute. The split Check has no hosted timing yet, so it has no estimate. Prices are GitHub's list
 // price for private repositories: https://docs.github.com/en/billing/reference/actions-runner-pricing
 const MINUTES = { "macos-latest": 7.8, "windows-latest": 10.5, "ubuntu-latest": 5, "ubuntu-24.04-arm": 2.8, container: 2, engines: 1 };
-const PRICE = { "macos-latest": 0.062, "windows-latest": 0.01, "ubuntu-latest": 0.006, "ubuntu-24.04-arm": 0.005 };
+const PRICE = { "macos-latest": 0.062, "windows-latest": 0.01, "windows-11-arm": null, "ubuntu-latest": 0.006, "ubuntu-24.04-arm": 0.005 };
 
 const CI_PARTS_WITH_BUN = ["unit-and-gates", "unit"]; // They build the page.
 
@@ -83,11 +83,11 @@ export function hostedJobs(checkYml, packageYml, floor) {
   must(extra.length === 1 && /engines\.outputs\.floor/.test(extra[0][2]) && !/^\s+exclude:/m.test(verify)
     && (verify.match(/^ {10}- /gm) ?? []).length === 1, "the Local package matrix");
   const cells = [...oses.flatMap(os => nodes.map(node => ({ os, node }))), { os: extra[0][1], node: floor }];
-  for (const { os } of cells) must(PRICE[os], `Local package runs on ${os}`);
+  for (const { os } of cells) must(Object.hasOwn(PRICE, os), `Local package runs on ${os}`);
   jobs.push({ workflow: "Local package", name: "Read the Node floor", os: "ubuntu-latest", id: null, minutes: MINUTES.engines },
     ...cells.map(({ os, node }) => ({ workflow: "Local package", name: `${os} / Node ${node}`, needs: "engines", os, node, id: "local-package:" + node, minutes: MINUTES[os] })),
     { workflow: "Local package", name: "Clean container", os: "ubuntu-latest", id: null, container: true, minutes: MINUTES.container });
-  return jobs.map(job => ({ ...job, usd: job.minutes ? job.minutes * PRICE[job.os] : null }));
+  return jobs.map(job => ({ ...job, usd: job.minutes && PRICE[job.os] ? job.minutes * PRICE[job.os] : null }));
 }
 
 // Whether a push of these files to dev or main, or a pull request into them, starts the workflow.
@@ -214,7 +214,7 @@ function showPlan({ base, changedFiles, starts, jobs, runnable, missingNodes }) 
   console.log(`${triggered.filter(job => !job.needs).length} initial jobs, ${triggered.filter(job => job.needs).length} after the Node floor check.\n`);
   if (missingNodes.length) console.log("For --run all, pass --node for the missing versions " + missingNodes.join(", ") + ".\n");
   for (const job of jobs) console.log(`${job.workflow.padEnd(14)} ${job.name.padEnd(34)} ${job.level.padEnd(12)} ${job.id && job.nodePath ? job.id : "hosted only"}\n${" ".repeat(15)}${job.why}`);
-  console.log(`\nStandard GitHub runners are free in a public repository. In a private one Local package would list at about $${usd[1].toFixed(2)} a run (estimate from six public runs).
+  console.log(`\nStandard GitHub runners are free in a public repository. In a private one the measured Local package jobs would list at about $${usd[1].toFixed(2)} a run (six public runs, excluding Windows ARM64).
 While Actions cannot start, a receipt from this command is the verification record.
 Run here: npm run ci:local -- --run ${runnable.join(",")}`);
 }
