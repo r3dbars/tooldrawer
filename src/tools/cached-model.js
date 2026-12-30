@@ -116,7 +116,10 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   async function recheck() {
     signal?.throwIfAborted();
     try { cache = await globalThis.caches.open(bucket); }
-    catch (error) { failed("model_cache", error, "cache_unavailable"); }
+    catch (error) {
+      signal?.throwIfAborted();
+      failed("model_cache", error, "cache_unavailable");
+    }
     signal?.throwIfAborted();
     return (await saved()) || fresh();
   }

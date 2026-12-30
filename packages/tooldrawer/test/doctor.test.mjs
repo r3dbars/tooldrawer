@@ -165,6 +165,17 @@ describe("doctor checks", () => {
     assert.equal(report.checks.cache.writable, false);
   });
 
+  it("names the online repair command for a corrupt, unwritable cache offline", async () => {
+    const report = await runDoctor(options({
+      offline: true,
+      fs: { ...okFs(), writeFile: async () => { throw Object.assign(Error("denied"), { code: "EACCES" }); } },
+      inspectAsset: async key => key === "Kokoro-82M-v1.0-ONNX"
+        ? { status: "corrupt", reason: "hash_mismatch" }
+        : { status: "verified" },
+    }));
+    assert.match(formatDoctor(report), /speak: .*failed an integrity check\. Set TOOLDRAWER_CACHE_DIR to a writable folder\. When online, run `tooldrawer cache prepare speak`/);
+  });
+
   it("bands free disk and warns under 1 GB", async () => {
     assert.equal(diskBand(512 * 1024 ** 2), "under_1gb");
     assert.equal(diskBand(2 * GB), "1_5gb");
