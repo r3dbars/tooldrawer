@@ -19,6 +19,8 @@ const remainingFile = new RegExp(/[^\s"`<>()[\]{},;]*/.source + fileEnd, "gi");
 // message must still stay on the device.
 function scrubOnce(m) {
   return m
+    // A closing IPv6 bracket belongs to the address, not the end of the link.
+    .replace(/(?:[a-z][a-z0-9+.-]*:)?\/\/\[[\da-f:.]+\][^\s'"`)>\]]*/gi, "<url>")
     .replace(/\b(?:blob|data|file|chrome-extension|moz-extension|safari-web-extension|webkit-masked-url):[^\s'"`)>\]]*/gi, "<url>")
     .replace(/(?<![\w.@+-])[a-z][a-z0-9+.-]*:\/\/[^\s'"`)>\]]*/gi, "<url>")
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|@[\w-]+(?:\.[\w-]+)+|[\w.+-]+@[\w-]+/g, "<email>")
@@ -31,10 +33,11 @@ function scrubOnce(m) {
     // spaces. Model and code files (.onnx, .wasm, .js, .json) keep their
     // names, and a name at the end of a path is left for the path rule below.
     .replace(bareFile, "<file>")
-    // Any dotted host with a port or a path, an IPv4 address and localhost.
-    .replace(/(?<![\w@])[\w-]+(?:\.[\w-]+)+(?::\d{1,5}\b(?!:\d)|\/)[^\s'"`)>\]]*/g, "<url>")
+    // Any dotted host with a port, path, query or fragment, an IPv4 address and localhost.
+    .replace(/(?<![\w@])[\w-]+(?:\.[\w-]+)+(?::\d{1,5}\b(?!:\d)|[/?#])[^\s'"`)>\]]*/g, "<url>")
     .replace(/\d+(?:\.\d+){3,}(?::\d+)?|localhost\b(?::\d{1,5}\b)?(?:\/[^\s'"`)>\]]*)?/gi, "<url>")
     .replace(/[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|app|dev|ai|co|me|us|uk|de|fr|jp|cn|ru|info|biz|edu|gov|xyz|site|online|cloud|tech|page|link|ly|tv|gg|so|sh)\b(?:[:/][^\s'"`)>\]]*)?/gi, "<url>")
+    .replace(/\?[^\s'"`)>\]&#=]+=[^\s'"`)>\]]*/g, "<query>")
     // Never join two runs by deleting what separated them.
     .replace(/[^\x20-\x7e]+/g, " ")
     .replace(/(?:[A-Za-z]:)?(?:[\\/][\w.@%+~-]+){2,}[\\/]?|\b[A-Za-z]:\\[^\s]*|~\/[^\s]*/g, "<path>")

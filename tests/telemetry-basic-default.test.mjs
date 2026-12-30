@@ -451,6 +451,44 @@ test("basic card: GPC, DNT or Card diagnostics off send no call ID", async t => 
   assert.deepEqual(linked(p.events()).map(e => e.call_id), [call, call]);
 });
 
+test("card diagnostics stay off across expiry, reconnect and renewal without touching web storage", async t => {
+  let now = 1_766_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  const accesses = [];
+  const blocked = new Proxy({}, {
+    get(_, key) { accesses.push(key); throw new Error("Storage unavailable"); },
+    set(_, key) { accesses.push(key); return false; },
+  });
+  const p = await card(t, "cutout", { local: blocked, session: blocked });
+  const { body } = document;
+  document.getElementById = id => body.children.find(child => child.id === id);
+  const details = document.getElementById("td-panel-diagnostics");
+  const toggle = details.children.find(child => typeof child?.onclick === "function");
+  toggle.onclick();
+  assert.equal(p.m.diagnosticSummary().reporting, "off");
+  const before = p.posts.length;
+
+  now += 30 * 60 * 1000;
+  document.querySelector = selector => selector === 'meta[name="td-panel-ticket"]' ? { content: p.ticket } : null;
+  p.m.acceptPanelTicket(p.ticket);
+  p.m.connected("Claude", {});
+  const fresh = await issueTicket(KEY, now, "claude");
+  p.m.acceptPanelTicket(fresh);
+  p.m.acceptPanelTicket(p.ticket);
+  assert.equal(p.m.diagnosticSummary().reporting, "off");
+  p.m.begin("cutout", "file")("ready");
+  p.flush();
+  assert.equal(p.posts.length, before);
+
+  toggle.onclick();
+  p.m.begin("cutout", "file")("ready");
+  p.flush();
+  const resumed = p.posts.slice(before);
+  assert.ok(resumed.some(post => post.events.some(e => e.event === "run_started")));
+  assert.ok(resumed.every(post => post.body.ticket === fresh));
+  assert.deepEqual(accesses, []);
+});
+
 test("the collector keeps a basic call_id only as a UUID on a card's run start or finish", () => {
   const call = randomUUID();
   const base = extra => ({ tool: "cutout", surface: "panel", client: "claude", edition: "full", visit: randomUUID(),
@@ -653,4 +691,87 @@ test("search entry and result stay out of adoption even when storing the debug f
       }
     });
   }
+});
+
+test("audit tool and guide links keep their run in a fresh tab", async t => {
+  const run = "abc1234567";
+  const p = await page(t, { search: "?td_probe=audit&td_qa_run=" + run });
+  function activate(path, type) {
+    const link = new URL(path, SITE);
+    const event = new Event(type);
+    Object.defineProperty(event, "target", { value: { closest: () => link } });
+    p.window.dispatchEvent(event);
+    return link;
+  }
+  for (const [path, type] of [["/local-subtitles", "click"], ["/clean-audio", "auxclick"], ["/tools", "contextmenu"]]) {
+    const link = activate(path + "?via=github#example", type);
+    assert.equal(link.searchParams.get("td_probe"), "audit");
+    assert.equal(link.searchParams.get("td_qa_run"), run);
+    assert.equal(link.searchParams.get("via"), "github");
+    assert.equal(link.hash, "#example");
+  }
+  for (const path of ["/privacy", "/voice?td_probe=0", "https://example.org/voice"])
+    assert.equal(activate(path, "click").href, new URL(path, SITE).href);
+  p.flush();
+  const tab = await page(t, { search: activate("/local-subtitles", "click").search });
+  const sent = tab.events();
+  assert.ok(sent.length && sent.every(e => e.probe === "audit" && e.qa_run === run));
+});
+
+for (const reset of [true, false]) test("ignored storage writes respect audit reset = " + reset, async t => {
+  const session = storage();
+  session.setItem("td-probe", "audit");
+  session.setItem("td-qa-run", "abc1234567");
+  session.setItem = session.removeItem = () => {};
+  const search = reset ? "?td_probe=0" : "?td_probe=audit&td_qa_run=xyz1234567";
+  const p = await page(t, { session, search });
+  const sent = p.events();
+  assert.ok(sent.length);
+  for (const e of sent) {
+    assert.equal(e.probe, reset ? undefined : "audit");
+    assert.equal(e.qa_run, reset ? undefined : "xyz1234567");
+  }
+});
+
+for (const off of [false, true]) test("expired first ticket keeps the outcome choice through renewal, off = " + off, async t => {
+  const p = await page(t, { embedded: true });
+  p.m.acceptPanelTicket(await issueTicket(KEY, Date.now() - 1800001, "claude"));
+  const details = document.body.children.find(c => c.id === "td-panel-diagnostics");
+  assert.ok(details);
+  const toggle = details.children.find(c => typeof c?.onclick === "function");
+  assert.equal(toggle.textContent, "Turn off diagnostics");
+  const { setOutcomeSink, cancelOutcomes } = await import("../src/ui/run-outcome.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const outcomes = [];
+  cancelOutcomes();
+  setOutcomeSink(o => outcomes.push(o), { isTool: () => true });
+  t.after(() => { cancelOutcomes(); setOutcomeSink(null); });
+  if (off) toggle.onclick();
+  p.m.begin("voice", "script")("ready");
+  t.mock.timers.tick(300);
+  assert.equal(outcomes.length, off ? 0 : 1);
+  assert.deepEqual(p.events(), []);
+  p.m.connected("Claude", {});
+  p.m.acceptPanelTicket(await issueTicket(KEY, Date.now(), "claude"));
+  p.m.begin("voice", "script")("ready");
+  assert.equal(p.m.diagnosticSummary().reporting, off ? "off" : "basic");
+  assert.equal(p.events().some(e => e.event === "run_started"), !off);
+});
+
+test("detailed feedback becomes unavailable at ticket expiry", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const p = await card(t, "voice");
+  const settings = element("section");
+  p.m.offerPanelMetrics(settings);
+  const box = settings.children[0].children[0];
+  box.checked = true;
+  box.onchange();
+  p.m.begin("voice", "script")("ready");
+  assert.equal(p.m.canGiveFeedback("voice"), true);
+  now += 1800000;
+  assert.equal(p.m.canGiveFeedback("voice"), false);
+  p.m.begin("voice", "script", { retry: true })("ready");
+  assert.equal(p.m.canGiveFeedback("voice"), false);
+  assert.equal(p.m.reporting(), true);
 });
