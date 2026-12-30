@@ -43,6 +43,28 @@ for (const { id, path } of TOOL_REGISTRY) {
   });
 }
 
+test("@mobile @iphone @voice landscape playback stays clear of the script and voice picker", async ({ page }) => {
+  await page.goto("/voice");
+  const main = page.getByRole("main");
+  await expect(main.locator("#v-playBtn")).toBeVisible();
+  for (const open of [false, true]) {
+    if (open) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await main.locator(".voices summary").tap();
+    }
+    for (const [width, height] of [[480, 320], [320, 240], [844, 390], [951, 555], [960, 600]]) {
+      await page.setViewportSize({ width, height });
+      await expect(main.locator(".voices")).toHaveJSProperty("open", open);
+      const bar = await main.locator(".transport").boundingBox();
+      expect(bar.y + bar.height).toBeLessThanOrEqual(height + 1);
+      for (const selector of ["#v-editBtn", "#v-examples", ".voices", ".deck"]) {
+        const box = await main.locator(selector).boundingBox();
+        expect(bar.y + bar.height, selector).toBeLessThanOrEqual(box.y + 1);
+      }
+    }
+  }
+});
+
 test("@mobile @iphone Duo preserves edits, selection and active playback through folding", async ({ page }) => {
   await page.setViewportSize(cover);
   await page.goto("/voice");

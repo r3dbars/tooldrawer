@@ -151,6 +151,10 @@ button.dr-item:hover,.dr-item.kb{
   transition:color .15s,background .15s;white-space:nowrap;
 }
 .dr-ft a:hover{color:var(--text);background:var(--hover)}
+@media (pointer:coarse){
+  .dr-search .dr-clear{width:44px;height:44px}
+  .dr-cats button.dr-cat{height:44px;min-width:44px}
+}
 @media (hover:none){.dr-esc{display:none}.dr-x{display:grid}}
 
 @media (max-width:560px){
