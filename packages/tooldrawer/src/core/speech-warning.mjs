@@ -1,6 +1,7 @@
 import { ENGLISH_ONLY, unreadableNote } from "../shared/voice-sentences.js";
 
 export const SPELLING_NOTE = "The voice read some words letter by letter. Try writing them the way they sound.";
+export const INCOMPLETE_TRANSCRIPT = "Transcript may be incomplete. Check the recording for missing words.";
 const SKIPPED_NOTE = `${ENGLISH_ONLY} Some words were left out.`;
 
 // A recording can hold no words. Saving it still works, so the result says so.
@@ -24,6 +25,7 @@ export function speechWarning(text, spelled) {
 // Receipts and batch manifests only retain fixed phrases. An older or
 // unrecognized warning is treated as a possible omission, as before.
 export function shortSpeechWarning(warning) {
+  if (warning === INCOMPLETE_TRANSCRIPT) return warning;
   if (isNoSpeech(warning)) return warning.slice(0, 80);
   if (typeof warning !== "string" || !warning.includes(SPELLING_NOTE)) return SKIPPED_NOTE;
   return warning.startsWith(SPELLING_NOTE) ? SPELLING_NOTE : `${SKIPPED_NOTE} ${SPELLING_NOTE}`;

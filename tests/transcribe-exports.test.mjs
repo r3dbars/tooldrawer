@@ -45,6 +45,39 @@ test("Copy accepts one tap while pending and selects the focused transcript for 
   assert.equal($("#tx-err").hidden, true);
 });
 
+test("a delayed Copy refusal leaves a newer selection in the corrected transcript alone", async t => {
+  const { $, copy, writes, fallbacks, selection } = await exportPanel(t, { site: true });
+  const output = $("#tx-output"), picked = window.getSelection();
+  window.getSelection = () => picked;
+  $("#tx-edit").click();
+  $("#tx-editor").value = "Maple Market opens at noon.";
+  $("#tx-edit").click();
+  const select = word => {
+    const at = output.textContent.indexOf(word);
+    Object.assign(picked, { isCollapsed: false, anchorNode: output, anchorOffset: at,
+      focusNode: output, focusOffset: at + word.length });
+  };
+  select("Market");
+  document.activeElement = copy;
+  copy.click();
+  assert.equal(writes[0].text, "Maple Market opens at noon.");
+  document.activeElement = document.body;
+  select("noon");
+  writes[0].reject(new Error("Blocked"));
+  await flush();
+  assert.deepEqual(fallbacks, []);
+  assert.deepEqual(selection, []);
+  assert.ok(document.activeElement === document.body);
+  assert.equal(copy.disabled, false);
+
+  // With no further change, an explicit retry still offers the full transcript.
+  copy.click();
+  writes[1].reject(new Error("Blocked"));
+  await flush();
+  assert.deepEqual(fallbacks, [output.textContent]);
+  assert.deepEqual(selection, [{ text: output.textContent, focused: true }]);
+});
+
 test("a late Copy failure cannot interrupt editing or select text after disposal", async t => {
   const { $, tool, copy, writes, fallbacks, selection } = await exportPanel(t);
   copy.click();
