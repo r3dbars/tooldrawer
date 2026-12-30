@@ -90,6 +90,25 @@ test("active and queued cancellations release their own progress timers immediat
   assert.equal(timers.size, 1);
 });
 
+test("an earlier abort listener cannot keep active or queued progress timers running", async t => {
+  const { server, call, cancel, runs, timers } = await session(t);
+  const handlers = server.server._requestHandlers;
+  const handle = handlers.get("tools/call");
+  handlers.set("tools/call", (request, extra) => {
+    extra.signal.addEventListener("abort", event => event.stopImmediatePropagation(), { once: true });
+    return handle(request, extra);
+  });
+  call(1, 0);
+  call(2, "queued");
+  await setImmediate();
+  assert.equal(timers.size, 2);
+  cancel(2);
+  cancel(1);
+  await setImmediate();
+  assert.equal(runs[0].signal.aborted, true);
+  assert.equal(timers.size, 0, "both timers must stop before the busy worker returns");
+});
+
 async function audit(t, receive) {
   const cache = await mkdtemp(join(tmpdir(), "td-stdio-"));
   const saved = { ...process.env };

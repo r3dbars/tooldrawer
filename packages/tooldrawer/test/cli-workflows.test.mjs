@@ -154,6 +154,27 @@ describe("saved results", () => {
     });
   }
 
+  it("identify-speakers keeps mixed --speaker and --speakers names in command-line order", async t => {
+    const tool = t.mock.method(globalThis, "standIn");
+    const { code, stdout } = await run([
+      ...saved["identify-speakers"], "--offline", "--json",
+      "--speaker", " Host ", "--speakers=Guest, , Analyst", "--speaker=Lee, Jr.", "--speakers", "Reporter",
+    ]);
+    assert.equal(code, 0, stdout);
+    assert.deepEqual(tool.mock.calls[0].arguments[1].speakerNames, ["Host", "Guest", "Analyst", "Lee, Jr.", "Reporter"]);
+  });
+
+  it("identify-speakers keeps default labels for blank names and treats the file after -- as a path", async t => {
+    const tool = t.mock.method(globalThis, "standIn");
+    const { code, stdout } = await run([
+      "identify-speakers", "--offline", "--json", "--speakers", " , ", "--speaker=", "--", "--speaker=call.wav",
+    ]);
+    assert.equal(code, 0, stdout);
+    const options = tool.mock.calls[0].arguments[1];
+    assert.equal(options.speakerNames, undefined);
+    assert.equal(options.inputPath, "--speaker=call.wav");
+  });
+
   it("keeps the transcript in the reply when nothing was saved", async () => {
     const { body } = await json(["transcribe", "memo.wav", "--json"]);
     assert.equal(body.text, LONG);

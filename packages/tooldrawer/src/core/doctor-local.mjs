@@ -60,7 +60,7 @@ export async function inspectRuntime(tools = Object.keys(dependencies)) {
     missing.push(name);
   }
   if (required.has("music-runtime")) {
-    for (const name of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm"]) {
+    for (const name of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]) {
       if (!await available(new URL("../video-runtime/" + name, import.meta.url), R_OK)) {
         missing.push("music-runtime");
         break;
@@ -72,7 +72,7 @@ export async function inspectRuntime(tools = Object.keys(dependencies)) {
 }
 
 const dependencies = {
-  speak: ["onnxruntime-node"], transcribe: ["onnxruntime-node"],
+  speak: ["onnxruntime-node", "cmu-pronouncing-dictionary"], transcribe: ["onnxruntime-node"],
   cutout: ["onnxruntime-node", "sharp"], upscale: ["onnxruntime-node", "sharp"],
   "find-moments": ["onnxruntime-node", "sharp"], "identify-speakers": ["onnxruntime-node"],
   "clean-audio": ["@shiguredo/rnnoise-wasm"], "remove-music": ["music-runtime"],
