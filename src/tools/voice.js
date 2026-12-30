@@ -2530,7 +2530,7 @@ export function createVoiceTool({
     copyBtn.classList.remove("done");
     press("copy", { chars: raw.length });
     try {
-      await copyResult(raw, "script");
+      await copyResult(raw, "script", () => revision === actionRevision);
       if (revision === actionRevision) {
         showError("", "copy");
         flashDone(copyBtn);

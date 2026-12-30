@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { deferredClipboard } from "./deferred-clipboard.mjs";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import { setHostSave } from "../src/tools/controls.js";
 import { note, openPanel } from "./transcribe-harness.mjs";
@@ -8,13 +9,8 @@ import { flush } from "./voice-harness.mjs";
 // Hold the browser's answer while the person uses the rest of the panel.
 async function exportPanel(t, options) {
   const panel = openPanel(t, options), { $, drop } = panel;
-  const writes = [], selection = [];
-  navigator.clipboard = { writeText(text) {
-    const request = Promise.withResolvers();
-    writes.push({ text, ...request });
-    return request.promise;
-  } };
-  document.execCommand = () => false;
+  const { writes, fallbacks } = deferredClipboard();
+  const selection = [];
   const output = $("#tx-output");
   output.focus = () => { document.activeElement = output; };
   window.getSelection = () => ({ selectAllChildren(node) {
@@ -22,7 +18,7 @@ async function exportPanel(t, options) {
   } });
   await drop(note());
   assert.equal(output.textContent, panel.heard);
-  return Object.assign(panel, { writes, selection, copy: $("#tx-copyBtn"), txt: $("#tx-txtBtn") });
+  return Object.assign(panel, { writes, fallbacks, selection, copy: $("#tx-copyBtn"), txt: $("#tx-txtBtn") });
 }
 
 test("Copy accepts one tap while pending and selects the focused transcript for keyboard copy on rejection", async t => {
@@ -90,7 +86,7 @@ test("in chat a failed replacement keeps Retry and its explanation above the old
 
 test("Retry and Cancel restore the transcript without letting an earlier Copy finish the new attempt", async t => {
   const panel = await exportPanel(t, { site: true });
-  const { $, copy, writes, selection, drop } = panel;
+  const { $, copy, writes, fallbacks, selection, drop } = panel;
   panel.failure = "Model stopped";
   await drop(note());
   assert.equal($("#tx-recovery").hidden, false);
@@ -103,6 +99,7 @@ test("Retry and Cancel restore the transcript without letting an earlier Copy fi
   copy.click();
   writes[0].reject(new Error("Blocked"));
   await flush();
+  assert.deepEqual(fallbacks, []);
   assert.deepEqual(selection, []);
   assert.equal($("#tx-err").hidden, true);
   assert.equal(copy.disabled, true);
@@ -154,7 +151,7 @@ test("a successful TXT retry clears the blocked download notice", async t => {
 });
 
 test("a late Copy or TXT reply respects the next control and a background chat panel", async t => {
-  const { txt, copy, writes, selection } = await exportPanel(t);
+  const { txt, copy, writes, fallbacks, selection } = await exportPanel(t);
   txt.focus = () => { if (!txt.disabled) document.activeElement = txt; };
   for (const [foreground, active, expected] of [
     [true, document.body, txt],
@@ -174,15 +171,6 @@ test("a late Copy or TXT reply respects the next control and a background chat p
     assert.equal(txt.disabled, false);
     assert.ok(document.activeElement === expected, "a refused save must not lose or steal focus");
   }
-  let legacyCopies = 0;
-  const create = document.createElement;
-  document.createElement = tag => {
-    const box = create(tag), remove = box.remove.bind(box);
-    box.focus = () => { document.activeElement = box; };
-    box.remove = () => { remove(); document.activeElement = document.body; };
-    return box;
-  };
-  document.execCommand = () => { legacyCopies++; return false; };
   for (const [foreground, active] of [[true, txt], [false, document.body]]) {
     document.hasFocus = () => true;
     document.activeElement = copy;
@@ -191,7 +179,7 @@ test("a late Copy or TXT reply respects the next control and a background chat p
     document.hasFocus = () => foreground;
     writes.at(-1).reject(new Error("Clipboard unavailable"));
     await flush();
-    assert.equal(legacyCopies, 0, "the temporary copy field would take focus");
+    assert.deepEqual(fallbacks, [], "the temporary copy field would take focus");
     assert.deepEqual(selection, []);
     assert.equal(document.activeElement, active);
   }
@@ -201,7 +189,7 @@ test("a late Copy or TXT reply respects the next control and a background chat p
   copy.click();
   writes.at(-1).reject(new Error("Clipboard unavailable"));
   await flush();
-  assert.equal(legacyCopies, 1);
+  assert.deepEqual(fallbacks, [writes.at(-1).text]);
   assert.equal(selection.length, 1);
 });
 

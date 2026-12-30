@@ -503,15 +503,16 @@ export async function runFindMoments(ctx, files) {
   const copyBtn = button("Copy timestamps", async () => {
     const { signal } = actions;
     const snapshot = state.moments;
+    const isCurrent = () => !signal.aborted && !wsSignal.aborted && snapshot === state.moments && copyBtn.isConnected;
     const chapters = formatChapters(snapshot);
     if (!chapters) return;
     clearTimeout(copyTimer);
     try {
-      await copyResult(chapters, "result");
-      if (signal.aborted || snapshot !== state.moments) return;
+      await copyResult(chapters, "result", isCurrent);
+      if (!isCurrent()) return;
       copyBtn.textContent = "Copied";
     } catch {
-      if (signal.aborted || snapshot !== state.moments) return;
+      if (!isCurrent()) return;
       copyBtn.textContent = "Copy failed";
     }
     copyTimer = setTimeout(() => { copyBtn.textContent = "Copy timestamps"; }, 1800);
