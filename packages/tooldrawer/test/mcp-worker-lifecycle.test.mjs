@@ -15,6 +15,7 @@ test("a queued job gets a new worker when exit precedes IPC disconnect", async t
         this.emit("message", { result: { text: "The ferry leaves at noon." }, notes: { row: {} } });
       }
     },
+    disconnect() { this.connected = false; this.emit("exit", 0, null); },
     kill() { this.emit("exit", 0, null); },
   }));
   syncBuiltinESMExports();
