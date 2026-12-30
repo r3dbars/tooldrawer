@@ -62,8 +62,10 @@ function summarizeRun(events, rows, offers, dropped) {
   if (linked) offer.started = true;
   const after = events.filter(p => p.seq > start.seq);
   const values = after.filter(p => p.event === "td_ttfv" && p.action !== "other" && eventSchema.actions.ttfv.includes(p.action));
-  if (values.length) row.firstValue++;
-  if (values.some(p => p.action === "first_preview")) row.firstPreview++;
+  // If a run has duplicate results, use the first by page sequence.
+  const first = values.reduce((earliest, p) => !earliest || p.seq < earliest.seq ? p : earliest, null);
+  if (first) row.firstValue++;
+  if (first?.action === "first_preview") row.firstPreview++;
   const exports = after.filter(p => p.event === "td_export");
   if (exports.some(p => p.action === "requested")) row.requested++;
   const ends = after.filter(p => p.event === "td_run_finished");

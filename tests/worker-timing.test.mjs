@@ -53,6 +53,32 @@ test("upstream rows keep quantiles for per-request rows and only the mean for su
   assert.throws(() => upstreamTimingQuery({ since: "soon" }), /--since/);
 });
 
+test("missing timings stay unknown and only measured zero counts as a zero baseline", () => {
+  for (const missing of [null, "", " ", false, -1, "bad"]) {
+    const base = group(100, missing, 0, 0);
+    base.sum.wallTime = missing;
+    const rows = workerRows("baseline", [base]);
+    assert.equal(rows[0][6], null);
+    assert.equal(rows[1][8], null);
+    const [sum] = upstreamRows("baseline", [{ route: "background", upstream: "assets", shape: "minute",
+      waits: "100", wait_ms_sum: missing }]);
+    assert.equal(sum[8], null);
+    const paired = objects([...workerRows("current", [group(100, 9000, 0, 0)]), ...rows]);
+    assert.equal(workerTimingFindings({ rows: paired, window }).findings.length, 0);
+    paired.find(row => row.period === "baseline" && row.metric === "cpu").p95_ms = "0";
+    assert.equal(workerTimingFindings({ rows: paired, window }).findings[0].baseline, 0);
+  }
+});
+
+test("Worker timing accepts UTC exports and refuses rolled dates and trailing text", () => {
+  const read = changes => workerTimingFindings({ rows: [], window: { ...window, ...changes } });
+  assert.doesNotThrow(() => read({ from: "2026-12-17T12:00:00.000Z" }));
+  for (const field of Object.keys(window)) {
+    for (const value of ["2026-02-30T12:00:00Z", "2026-12-17", window[field] + " notes"])
+      assert.throws(() => read({ [field]: value }), /window/);
+  }
+});
+
 test("a p95 rise past the floor and by a quarter becomes a finding; noise and thin windows do not", () => {
   const rows = objects([
     ...workerRows("current", [group(5000, 9000, 90000, 4000)]),
