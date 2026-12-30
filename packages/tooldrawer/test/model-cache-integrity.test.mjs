@@ -417,9 +417,9 @@ test("cancellation during the final stale lock check leaves the lock intact", as
   await utimes(file, new Date(0), new Date(0));
   const { default: fs } = await import("node:fs/promises");
   const { syncBuiltinESMExports } = await import("node:module");
-  const original = fs.stat, stop = new AbortController();
+  const original = fs.lstat, stop = new AbortController();
   let checks = 0;
-  fs.stat = async (...args) => {
+  fs.lstat = async (...args) => {
     const info = await original(...args);
     if (args[0] === file && ++checks === 2) stop.abort();
     return info;
@@ -428,8 +428,55 @@ test("cancellation during the final stale lock check leaves the lock intact", as
   try {
     await assert.rejects(withModelLock(dir, "demo", stop.signal, () => assert.fail()), { name: "AbortError" });
   } finally {
-    fs.stat = original;
+    fs.lstat = original;
     syncBuiltinESMExports();
   }
   assert.equal(await readFile(file, "utf8"), "old");
+});
+
+test("recovery that lost its guard leaves both replacement locks alone", async t => {
+  const dir = await sandbox(t), file = join(dir, ".download-demo.lock");
+  const guard = join(dir, ".download-demo.reap.lock");
+  await writeFile(file, "old");
+  await utimes(file, new Date(0), new Date(0));
+  const { default: fs } = await import("node:fs/promises");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const original = fs.lstat, stop = new AbortController();
+  let checks = 0;
+  fs.lstat = async (...args) => {
+    const info = await original(...args);
+    if (args[0] === file && ++checks === 2) {
+      for (const path of [guard, file]) {
+        await writeFile(path + ".next", "replacement");
+        renameSync(path + ".next", path);
+      }
+    }
+    return info;
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(withModelLock(dir, "demo", stop.signal, () => assert.fail(), () => stop.abort()),
+      { name: "AbortError" });
+  } finally {
+    fs.lstat = original;
+    syncBuiltinESMExports();
+  }
+  for (const path of [guard, file]) assert.equal(await readFile(path, "utf8"), "replacement");
+});
+
+test("a dangling guard cannot block cancellation or redirect cleanup", { skip: process.platform === "win32" }, async t => {
+  const { symlink, readlink } = await import("node:fs/promises");
+  const dir = await sandbox(t), guard = join(dir, ".download-demo.reap.lock");
+  const stop = new AbortController();
+  await symlink("missing", guard);
+  const timeout = setTimeout(() => rm(guard, { force: true }), 2500);
+  try {
+    await assert.rejects(withModelLock(dir, "demo", stop.signal, () => {
+      stop.abort();
+      stop.signal.throwIfAborted();
+    }), { name: "AbortError" });
+    assert.equal(await readlink(guard), "missing");
+  } finally {
+    clearTimeout(timeout);
+  }
 });
