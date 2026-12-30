@@ -41,12 +41,12 @@ test("cached highlights export the ranked frames, including the last displayed f
   async function run(startSec, padSec, {
     clips = true, thumbnails = true, inputPath = silent, durationSec = 4, endSec = null,
   } = {}) {
-    const { size, mtimeMs } = await stat(inputPath);
+    const videoSha256 = sha256(await readFile(inputPath));
     const fps = 2;
     const frames = sampleTimestamps(durationSec, fps, { startSec, endSec })
       .map(t => ({ t, embedding: [1, 0], audioRms: null }));
     const cache = indexCachePath({
-      modelSha256: pin.sha256, filePath: inputPath, size, mtimeMs, fps, startSec, endSec, engine: "browser",
+      modelSha256: pin.sha256, filePath: inputPath, videoSha256, fps, startSec, endSec, engine: "browser",
     });
     await writeIndexCache(cache, { durationSec, fps, frames, dim: 2 });
     const folder = join(dir, basename(inputPath) + startSec);
@@ -58,6 +58,7 @@ test("cached highlights export the ranked frames, including the last displayed f
     assert.equal(result.indexCached, true);
     const saved = JSON.parse(await readFile(result.outputPath, "utf8"));
     for (const file of [...saved.exportedClips ?? [], ...saved.thumbnails ?? []]) {
+      assert.equal(file.bytes, (await stat(file.path)).size);
       assert.equal(file.sha256, sha256(await readFile(file.path)));
     }
     assert.deepEqual(saved.moments, result.moments);
@@ -180,7 +181,9 @@ test("cached highlights export the ranked frames, including the last displayed f
   });
 
   await t.test("a seek within the final frame cannot silently save an empty MP4", async () => {
-    const { exportedClips } = await run(3.9, 0, { thumbnails: false });
+    const { moments: [m], exportedClips } = await run(3.9, 0, { thumbnails: false });
+    assert.deepEqual([m.start, m.peakSec, m.end], [3.95, 3.95, 4]);
+    assert.deepEqual([exportedClips[0].start, exportedClips[0].end], [3.95, 4]);
     assert.ok(pixel(exportedClips[0].path)[2] > 200);
   });
 
