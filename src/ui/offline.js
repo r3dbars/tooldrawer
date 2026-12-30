@@ -55,7 +55,7 @@ async function send() {
       if (ready === model) ready = undefined;
       return;
     }
-    if (ready !== model) return;
+    if (ready !== model || !navigator.onLine) return;
     const workers = navigator.serviceWorker;
     if (!listening) {
       listening = true;
@@ -66,15 +66,16 @@ async function send() {
     // the models. Let the installer verify the request after the script arrives.
     // Keep the installed address on upgrades so older tabs don't switch it back.
     const site = await workers.getRegistration("/");
-    if (ready !== model) return;
+    if (ready !== model || !navigator.onLine) return;
     const path = site?.active?.scriptURL === location.origin + "/sw.js" ? "/sw.js" : "/sw.js?auto";
     const registration = await workers.register(path, { updateViaCache: "none" });
     registration?.installing?.postMessage({ installModel: ready === model ? model : null });
-    // Not awaited: after an install that failed, nothing is ever ready.
-    // The path only. A question mark part or a # part can hold somebody's words.
-    workers.ready.then(({ active }) => {
-      if (ready === model) active.postMessage({ keep: [...code], page: location.pathname, model });
-    });
+    // ready can stay pending after a failed install or still name an old registration
+    // after Clear cache. If this one isn't active yet, controllerchange retries the save.
+    workers.ready.then(() => {
+      // The path only. A question mark part or a # part can hold somebody's words.
+      if (ready === model) registration.active?.postMessage({ keep: [...code], page: location.pathname, model });
+    }).catch(() => {}); // The worker can become redundant before postMessage.
   } catch { /* Private windows and full disks refuse this. The tool works as before. */ }
 }
 
@@ -86,7 +87,11 @@ export function watchCode() {
   window.addEventListener("online", later);
   try {
     channel = new BroadcastChannel(CODE_CHANNEL);
-    channel.onmessage = event => event.data?.forget ? reset() : add(event.data);
+    channel.onmessage = event => {
+      if (!event.data?.forget) return add(event.data);
+      reset();
+      document.dispatchEvent(new Event("td-cache-cleared"));
+    };
     new PerformanceObserver(list => add(list.getEntries().map(e => e.name))).observe({ type: "resource", buffered: true });
   } catch { /* An older browser. */ }
 }
