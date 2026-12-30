@@ -94,6 +94,7 @@ import { splitSentences } from "../src/tools/voice.js";
 import corpus from "./fixtures/voice-corpus.json" with {type:"json"};
 test("the shipped splitter handles titles and retains every spoken word in the corpus", () => {
   assert.deepEqual(splitSentences("Dr. J. R. R. Tolkien paid 3.50. Then he left."), ["Dr. J. R. R. Tolkien paid 3.50.", "Then he left."]);
+  assert.deepEqual(splitSentences("We visited the U.S.A. Next we flew home."), ["We visited the U.S.A.", "Next we flew home."]);
   assert.deepEqual(splitSentences("We need Plan B. Then we go."), ["We need Plan B.", "Then we go."]);
   assert.deepEqual(splitSentences("Take vitamin C. Where is it?"), ["Take vitamin C.", "Where is it?"]);
   assert.deepEqual(splitSentences("John F. Kennedy spoke. Then E. B. White wrote."), ["John F. Kennedy spoke.", "Then E. B. White wrote."]);
