@@ -352,6 +352,7 @@ export function installDirectory() {
   });
 
   grid.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     const card = e.target.closest("a.tool");
     if (!card) return;
     if (e.key === "Escape") {

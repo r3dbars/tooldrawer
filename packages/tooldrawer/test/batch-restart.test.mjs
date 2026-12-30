@@ -434,3 +434,33 @@ test("an editor can still save through an old handle after an interrupted step i
   await rename(join(outputDir, backup), join(outputDir, "saved-edit.txt"));
   assert.equal((await run()).skipped, 1);
 });
+
+test("a stale longer retry keeps a newer final file published before interruption", async t => {
+  const { source, run, manifest } = await job(t);
+  const steps = ["clean-audio", "transcribe"];
+  const [audio, transcript] = (await run({ steps })).items[0].outputs;
+  await rm(audio.path);
+  await writeFile(source, "two");
+  // Fail the shorter batch's last save after it publishes the new audio.
+  const move = fs.rename;
+  fs.rename = async (from, to) => {
+    if (to === manifest && JSON.parse(await readFile(from, "utf8")).summary.succeeded) {
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    return move(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run(), { code: "ENOSPC" });
+  } finally {
+    fs.rename = move;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(audio.path, "utf8"), "two");
+  await writeFile(source, "three");
+  const retry = await run({ steps });
+  assert.equal(await readFile(audio.path, "utf8"), "two");
+  assert.equal(await readFile(transcript.path, "utf8"), "one");
+  assert.equal(retry.items[0].reason, "input_changed");
+  assert.equal((await run({ steps, dryRun: true })).items[0].reason, "input_changed");
+});

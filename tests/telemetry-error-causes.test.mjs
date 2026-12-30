@@ -274,3 +274,14 @@ for (const detailed of [false, true]) test("browser envelopes reject coercible l
     for (const key of ["event", "action", "tool"]) assert.equal(typeof e[key], "string");
   }
 });
+
+for (const detailed of [false, true]) test("only fixed error labels leave the page at " + (detailed ? "detailed" : "basic"), async t => {
+  const { m, events } = await page(t, { detailed, search: "?td_probe=audit&td_qa_run=" + newQaRun() });
+  m.opened("voice", "route");
+  const message = "file:///tmp/Avery%20Quill.wav";
+  m.reportError("export", Object.assign(new TypeError(message), { code: "permission_denied" }));
+  m.metric("error", "run", { err_name: "avery", err_code: "quill", err_site: "avery", err_msg: message });
+  const sent = events();
+  assert.ok(sent.some(e => e.event === "error" && e.err_name === "TypeError" && e.err_code === "permission_denied"));
+  assert.doesNotMatch(JSON.stringify(sent), /avery|quill|file:\/\/|err_msg/i);
+});

@@ -505,7 +505,7 @@ function canReuse(file, input, step, at, before, inputPath) {
   const { record, output: kept } = file ?? {};
   if (kept && !file.retry && record.input?.sha256 === input.sha256) return true;
   // Finished work stays. Only an unfinished item's own leftovers are redone.
-  if (kept && record.itemDone !== false) throw inputChanged(step.outputPath);
+  if (kept && (record.itemDone !== false || (record.lastStep && !file.retry))) throw inputChanged(step.outputPath);
   if (at === 0 && !before.size) {
     throw inputError(
       `This file is empty: ${inputPath}`,
