@@ -244,18 +244,27 @@ export const clearSaved = files.clear;
 
 // Reopens the finished file. A save only counts if it holds the original tracks at the
 // length the cuts add up to.
-async function checkSaved(blob, total, hasAudio) {
+async function checkSaved(blob, total, hasAudio, signal) {
   const input = new Input({ source: new BlobSource(blob), formats: FORMATS });
-  let cause;
+  let cause, cancel;
+  const aborted = new Promise(resolve => { cancel = () => resolve(); });
+  async function read(tasks) {
+    const result = await Promise.race([aborted, Promise.all(tasks)]);
+    signal.throwIfAborted();
+    return result;
+  }
+  signal.addEventListener("abort", cancel);
   try {
-    const tracks = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
+    const tracks = await read([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
     if (!tracks[0] || Boolean(tracks[1]) !== hasAudio) throw new Error("Unexpected saved tracks");
-    const lengths = await Promise.all(tracks.filter(Boolean).map(track => track.computeDuration()));
+    const lengths = await read(tracks.filter(Boolean).map(track => track.computeDuration()));
     if (lengths.every(length => Math.abs(length - total) < 0.15)) return;
     cause = new Error("Expected " + total + " s, saved " + lengths.join(" and "));
   } catch (error) {
+    signal.throwIfAborted();
     cause = error;
   } finally {
+    signal.removeEventListener("abort", cancel);
     input.dispose();
   }
   throw plain("The new video did not come out right. Try saving again.", "encode_failed", cause);
@@ -360,8 +369,9 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     // Two loops, one clock: both place everything by its time in the new video.
     let seen = 0, heard = sound ? 0 : total, told = -1;
     const report = () => {
-      const fraction = Math.min(1, Math.min(seen, heard) / total);
-      if (fraction - told < 0.002) return;
+      // The last frame can finish before the file has been written and checked.
+      const fraction = Math.min(0.99, Math.min(seen, heard) / total);
+      if (stop.signal.aborted || fraction - told < 0.002) return;
       told = fraction;
       onProgress(fraction);
     };
@@ -511,10 +521,13 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     await Promise.all(tasks);
     stop.signal.throwIfAborted();
     await output.finalize();
+    stop.signal.throwIfAborted();
     const blob = await store.result(format.mp4 ? "video/mp4" : "video/webm");
-    await checkSaved(blob, total, Boolean(audio));
+    stop.signal.throwIfAborted();
+    await checkSaved(blob, total, Boolean(audio), stop.signal);
     stop.signal.throwIfAborted();
     onProgress(1);
+    stop.signal.throwIfAborted();
     return {
       blob,
       mp4: format.mp4,

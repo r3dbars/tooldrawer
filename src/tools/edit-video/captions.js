@@ -73,9 +73,9 @@ function editor(ctx, file, words, length) {
   const tints = styles.map(s => s[2]);
   const version = () => JSON.stringify([style, tints[style], place, cues.map(({ word }) => [word.start, word.end, word.text])]);
   let saved = version();
-  function painter() {
+  function painter(paintOptions) {
     const timed = cues, kind = styles[style][0], color = colors[tints[style]][1], y = place;
-    return (context, time) => paint(context, cueAt(timed, time, kind), time, kind, color, motion, y);
+    return (context, time) => paint(context, cueAt(timed, time, kind), time, kind, color, motion, y, paintOptions);
   }
   let draw = painter(), fill;
   function preview() {
@@ -188,7 +188,7 @@ function editor(ctx, file, words, length) {
   function select() {
     [...grid.children].forEach((b, i) => b.setAttribute("aria-pressed", i === style));
     [...palette.children].forEach((b, i) => b.setAttribute("aria-pressed", i === tints[style]));
-    preview();
+    changed();
   }
   grid.setAttribute("role", "group");
   grid.setAttribute("aria-label", "Caption style");
@@ -197,7 +197,6 @@ function editor(ctx, file, words, length) {
       if (style === i) return;
       style = i;
       select();
-      changed();
     });
     pick.className = "cc-pick";
     const face = el("div", "cc-face"), canvas = el("canvas");
@@ -215,9 +214,8 @@ function editor(ctx, file, words, length) {
     const swatch = button("", () => {
       if (tints[style] === i) return;
       tints[style] = i;
-      thumbnail(style);
       select();
-      changed();
+      thumbnail(style);
     });
     swatch.className = "cc-color";
     swatch.setAttribute("aria-label", name);
@@ -225,8 +223,11 @@ function editor(ctx, file, words, length) {
     palette.append(swatch);
   });
   select();
+  let fontsReady = false;
+  const interReady = () => document.fonts.check?.("16px InterLocal") ?? fontsReady;
   document.fonts.ready.then(() => {
     if (disposed) return;
+    fontsReady = true;
     styles.forEach((_, i) => thumbnail(i));
     preview();
   });
@@ -316,15 +317,19 @@ function editor(ctx, file, words, length) {
     const wanted = version(), activation = ctx.activation;
     const stale = () => disposed || wanted !== version() || activation !== ctx.activation;
     message.textContent = "";
-    if (made?.version !== wanted) {
+    // Pin one font for the whole video. A late font changes the next export
+    // without making the person's edits unsaved again.
+    const fallback = styles[style][0] !== "serif" && !interReady();
+    if (made?.version !== wanted || made.fallback !== fallback) {
       files.drop(made);
       made = null;
+      const overlay = fallback ? painter({ font: "system-ui,sans-serif" }) : draw;
       let result, signal;
       await ctx.run(async job => {
         signal = job.signal;
         job.status("Adding captions…", 0);
         result = await media.exportVideo(file, [[0, length]], {
-          signal, overlay: draw, onProgress(f) { if (!signal.aborted) job.status("Adding captions…", f); },
+          signal, overlay, onProgress(f) { if (!signal.aborted) job.status("Adding captions…", f); },
         }).catch(failedAt("export", { tool: "add-captions", err_site: "video_save" }, signal));
         signal.throwIfAborted();
       });
@@ -332,7 +337,7 @@ function editor(ctx, file, words, length) {
       if (document.activeElement === play || document.activeElement === document.body)
         keep.focus({ preventScroll: true });
       if (!result || signal.aborted) return files.drop(result);
-      made = { ...result, version: wanted };
+      made = { ...result, version: wanted, fallback };
     }
     const name = outputName(file.name, "captioned." + (made.mp4 ? "mp4" : "webm"));
     try {
